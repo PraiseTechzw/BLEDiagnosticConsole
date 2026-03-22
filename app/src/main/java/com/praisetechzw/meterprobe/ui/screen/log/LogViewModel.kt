@@ -1,0 +1,93 @@
+package com.praisetechzw.meterprobe.ui.screen.log
+
+import android.content.Context
+import android.os.Environment
+import android.widget.Toast
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.praisetechzw.meterprobe.data.db.PacketLogEntity
+import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.util.TimestampUtils.toReadableTimestamp
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
+
+data class LogUiState(
+    val logs: List<PacketLogEntity> = emptyList(),
+    val filter: String = "ALL",
+    val search: String = ""
+)
+
+class LogViewModel(private val repository: BleRepository) : ViewModel() {
+
+    private val _filter = MutableStateFlow("ALL")
+    private val _search = MutableStateFlow("")
+
+    val uiState: StateFlow<LogUiState> = combine(
+        repository.getLogs(),
+        _filter,
+        _search
+    ) { logList, currentFilter, currentSearch ->
+        val filtered = logList.filter { log ->
+            val matchDirection = when (currentFilter) {
+                "TX" -> log.direction == "TX"
+                "RX" -> log.direction == "RX"
+                else -> true
+            }
+            val matchSearch = if (currentSearch.isEmpty()) true 
+                             else log.characteristicUuid.contains(currentSearch, ignoreCase = true) || log.payloadHex.contains(currentSearch, ignoreCase = true)
+            matchDirection && matchSearch
+        }
+        LogUiState(logs = filtered, filter = currentFilter, search = currentSearch)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LogUiState())
+
+    fun setFilter(filter: String) {
+        _filter.value = filter
+    }
+
+    fun updateSearch(search: String) {
+        _search.value = search
+    }
+
+    fun clearLogs() {
+        viewModelScope.launch { repository.clearLogs() }
+    }
+
+    fun exportLogs(context: Context) {
+        viewModelScope.launch {
+            val logs = uiState.value.logs
+            if (logs.isEmpty()) {
+                Toast.makeText(context, "No logs to export", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            try {
+                val timestamp = System.currentTimeMillis()
+                val filename = "MeterProbe_log_$timestamp.txt"
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val file = File(downloadsDir, filename)
+                
+                FileOutputStream(file).use { out ->
+                    out.write("MeterProbe Packet Log — ${timestamp.toReadableTimestamp()}\n".toByteArray())
+                    out.write("=========================================\n\n".toByteArray())
+                    logs.forEach { log ->
+                        val line = "[${log.timestamp.toReadableTimestamp()}] ${log.direction}  UUID:${log.characteristicUuid.take(8)}  HEX:${log.payloadHex}  ASCII:${log.payloadAscii}\n"
+                        out.write(line.toByteArray())
+                    }
+                }
+                Toast.makeText(context, "Log exported to Downloads/$filename", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    class Factory(private val repository: BleRepository) : ViewModelProvider.Factory {
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            @Suppress("UNCHECKED_CAST")
+            return LogViewModel(repository) as T
+        }
+    }
+}
