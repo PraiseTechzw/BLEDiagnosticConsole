@@ -1,5 +1,6 @@
 package com.praisetechzw.meterprobe.ui.screen.gattexplorer
 
+import android.bluetooth.BluetoothGattCharacteristic
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,6 +95,23 @@ fun CharacteristicItem(serviceUuid: UUID, char: CharacteristicInfo, viewModel: G
         Text(char.uuid.toString(), fontSize = 10.sp, color = Color.Gray, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
         
         Spacer(modifier = Modifier.height(4.dp))
+
+        // Characteristic properties summary (derived from runtime discovery).
+        val canRead = char.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
+        val canWrite = (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) ||
+            (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
+        val canNotify = char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
+        val canIndicate = char.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
+
+        val propertySummary = buildString {
+            if (canRead) append("READ ")
+            if (canWrite) append("WRITE ")
+            if (canNotify) append("NOTIFY ")
+            if (canIndicate) append("INDICATE ")
+        }.trim()
+        if (propertySummary.isNotEmpty()) {
+            Text("Properties: $propertySummary", color = Color.Gray, fontSize = 12.sp)
+        }
         
         if (char.lastReadHex != null) {
             Surface(color = Color.Black, shape = RoundedCornerShape(4.dp)) {
@@ -107,23 +125,96 @@ fun CharacteristicItem(serviceUuid: UUID, char: CharacteristicInfo, viewModel: G
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = { viewModel.read(serviceUuid, char.uuid) },
-                modifier = Modifier.height(32.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Text("READ", fontSize = 12.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (canRead) {
+                TextButton(
+                    onClick = { viewModel.read(serviceUuid, char.uuid) },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("READ", fontSize = 12.sp)
+                }
             }
-            
-            TextButton(
-                onClick = { 
-                    navController.navigate("console?uuid=${char.uuid}&service=$serviceUuid")
-                },
-                modifier = Modifier.height(32.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Text("WRITE", fontSize = 12.sp)
+
+            if (canNotify) {
+                TextButton(
+                    onClick = { viewModel.toggleNotifications(serviceUuid, char.uuid, enabled = true) },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("NOTIFY", fontSize = 12.sp)
+                }
+            }
+
+            if (canIndicate) {
+                TextButton(
+                    onClick = { viewModel.enableIndications(serviceUuid, char.uuid) },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("INDICATE", fontSize = 12.sp)
+                }
+            }
+
+            if (canNotify || canIndicate) {
+                TextButton(
+                    onClick = { viewModel.disableCccd(serviceUuid, char.uuid) },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("DISABLE", fontSize = 12.sp)
+                }
+            }
+
+            if (canWrite) {
+                TextButton(
+                    onClick = {
+                        navController.navigate("console?uuid=${char.uuid}&service=$serviceUuid")
+                    },
+                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("WRITE", fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (char.descriptors.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Descriptors:", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            char.descriptors.forEach { desc ->
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            desc.uuid.toString(),
+                            fontSize = 10.sp,
+                            color = Color.Gray,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            desc.lastValueHex ?: "--",
+                            fontSize = 10.sp,
+                            color = RxBlue,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = { viewModel.readDescriptor(serviceUuid, char.uuid, desc.uuid) },
+                            modifier = Modifier.height(28.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("READ", fontSize = 10.sp)
+                        }
+                    }
+                }
             }
         }
         Divider(color = Color.DarkGray, modifier = Modifier.padding(top = 8.dp))

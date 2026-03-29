@@ -6,9 +6,14 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "sessions")
 data class SessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val deviceName: String,
-    val macAddress: String,
+    val deviceName: String? = null,
+    val macAddress: String? = null,
     val connectedAt: Long,
     val disconnectedAt: Long? = null,
-    val noteText: String = ""
+    val sessionName: String? = null,
+    val tags: String? = null,
+    val noteText: String = "",
+    val appVersion: String? = null,
+    val androidVersion: String? = null,
+    val mtuAtConnect: Int? = null,
 )

@@ -3,7 +3,7 @@ package com.praisetechzw.meterprobe.ui.screen.snapshot
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.praisetechzw.meterprobe.data.model.GattEvent
+import com.praisetechzw.meterprobe.data.model.BleEvent
 import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.util.Constants
 import com.praisetechzw.meterprobe.util.HexUtils.toHexString
@@ -41,9 +41,9 @@ class SnapshotViewModel(private val repository: BleRepository) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            repository.gattEvents.collect { event ->
-                if (event is GattEvent.ReadResult) {
-                    updateEntry(event.uuid, event.data.toHexString())
+            repository.bleEvents.collect { event ->
+                if (event is BleEvent.CharacteristicRead) {
+                    updateEntry(event.characteristicUuid, event.value.toHexString())
                 }
             }
         }
@@ -59,9 +59,8 @@ class SnapshotViewModel(private val repository: BleRepository) : ViewModel() {
     fun readAll() {
         viewModelScope.launch {
             _isReading.value = true
-            val targetService = Constants.SERVICE_FEF5
             _entries.value.forEach { entry ->
-                repository.readCharacteristic(targetService, entry.uuid)
+                repository.readCharacteristic(entry.uuid)
                 delay(200) // Sequential read with 200ms delay as requested
             }
             _isReading.value = false

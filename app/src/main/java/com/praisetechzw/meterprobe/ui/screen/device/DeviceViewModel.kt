@@ -7,6 +7,7 @@ import com.praisetechzw.meterprobe.data.model.BleDevice
 import com.praisetechzw.meterprobe.data.model.ConnectionState
 import com.praisetechzw.meterprobe.repository.BleRepository
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
 data class DeviceUiState(
     val device: BleDevice? = null,
@@ -37,11 +38,15 @@ class DeviceViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DeviceUiState())
 
     fun connect() {
-        repository.connect(address)
+        viewModelScope.launch {
+            repository.connect(address)
+        }
     }
 
     fun disconnect() {
-        repository.disconnect()
+        viewModelScope.launch {
+            repository.disconnect()
+        }
     }
 
     fun toggleAutoReconnect() {

@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -40,15 +41,26 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     bottomBar = {
                         if (showBottomNav) {
-                            NavigationBar(containerColor = DarkSurface) {
-                                val items = listOf(BottomNavItem.Scan, BottomNavItem.Log, BottomNavItem.Snapshot)
-                                items.forEach { item ->
-                                    NavigationBarItem(
-                                        icon = { Icon(item.icon, contentDescription = item.title) },
-                                        label = { Text(item.title) },
-                                        selected = currentDestination?.hierarchy?.any { it.route == item.route } == true,
-                                        onClick = {
-                                            navController.navigate(item.route) {
+                                    NavigationBar(containerColor = DarkSurface) {
+                                        val selectedDevice by bleRepository.selectedDevice.collectAsState()
+                                        val items = listOf(
+                                            BottomNavItem.Scan, 
+                                            BottomNavItem.Log, 
+                                            BottomNavItem.Diagnostic,
+                                            BottomNavItem.Snapshot
+                                        )
+                                        items.forEach { item ->
+                                            NavigationBarItem(
+                                                icon = { Icon(item.icon, contentDescription = item.title) },
+                                                label = { Text(item.title) },
+                                                selected = currentDestination?.hierarchy?.any { it.route?.startsWith(item.route) == true } == true,
+                                                onClick = {
+                                                    val route = if (item == BottomNavItem.Diagnostic) {
+                                                        "diagnostic/${selectedDevice?.address ?: "none"}"
+                                                    } else {
+                                                        item.route
+                                                    }
+                                                    navController.navigate(route) {
                                                 popUpTo(navController.graph.findStartDestination().id) {
                                                     saveState = true
                                                 }

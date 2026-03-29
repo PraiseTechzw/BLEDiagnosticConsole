@@ -11,8 +11,12 @@ import android.os.Looper
 import android.util.Log
 import com.praisetechzw.meterprobe.data.model.BleDevice
 import com.praisetechzw.meterprobe.data.model.ConnectionState
-import com.praisetechzw.meterprobe.data.model.GattEvent
+import com.praisetechzw.meterprobe.data.model.BleEvent
+import com.praisetechzw.meterprobe.data.model.DiscoveredGattCharacteristic
+import com.praisetechzw.meterprobe.data.model.DiscoveredGattDescriptor
+import com.praisetechzw.meterprobe.data.model.DiscoveredGattService
 import com.praisetechzw.meterprobe.util.Constants
+import com.praisetechzw.meterprobe.util.HexUtils.toHexString
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -38,14 +42,38 @@ class BleManager(private val context: Context) {
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val connectionState = _connectionState.asStateFlow()
 
-    private val _gattEvents = MutableSharedFlow<GattEvent>(extraBufferCapacity = 64)
-    val gattEvents = _gattEvents.asSharedFlow()
+    private val _bleEvents = MutableSharedFlow<BleEvent>(extraBufferCapacity = 128)
+    val bleEvents = _bleEvents.asSharedFlow()
 
     private val _mtuSize = MutableStateFlow(23)
     val mtuSize = _mtuSize.asStateFlow()
 
     private var isScanning = false
     var autoReconnect = false
+
+    // Runtime-discovered GATT snapshot (authoritative for mapping UUIDs -> objects/properties)
+    private val _discoveredGattServices = MutableStateFlow<List<DiscoveredGattService>>(emptyList())
+    val discoveredGattServices = _discoveredGattServices.asStateFlow()
+
+    // UUID -> runtime objects (valid for the lifetime of the active BluetoothGatt connection)
+    private val charUuidToServiceUuid: MutableMap<UUID, UUID> = mutableMapOf()
+    private val charUuidToCharacteristic: MutableMap<UUID, BluetoothGattCharacteristic> = mutableMapOf()
+
+    /**
+     * Resolve the runtime GATT service UUID for a known characteristic UUID.
+     * Returns null until services have been discovered for the active connection.
+     */
+    fun resolveServiceUuidForCharacteristic(characteristicUuid: UUID): UUID? {
+        return charUuidToServiceUuid[characteristicUuid]
+    }
+
+    // Used to enrich TX completion events with writeType.
+    private data class PendingWriteContext(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val writeType: Int,
+    )
+    private var pendingWriteContext: PendingWriteContext? = null
 
     // GATT Operation Queue to avoid 133
     private val operationQueue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -67,12 +95,18 @@ class BleManager(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
+            val scanRecord = result.scanRecord
+            val advertisedServiceUuids = scanRecord?.getServiceUuids()?.map { it.uuid }
+            val rawAdvertisementHex = scanRecord?.getBytes()?.toHexString()
             val bleDevice = BleDevice(
                 name = device.name ?: "Unknown",
                 address = device.address,
                 rssi = result.rssi,
                 lastSeenMs = System.currentTimeMillis(),
-                isTargetDevice = device.name == Constants.TARGET_DEVICE_NAME
+                isTargetDevice = device.name == Constants.TARGET_DEVICE_NAME,
+                isConnectable = result.isConnectable,
+                advertisedServiceUuids = advertisedServiceUuids,
+                rawAdvertisementHex = rawAdvertisementHex
             )
             val currentList = _scanResults.value.toMutableList()
             val existingIndex = currentList.indexOfFirst { it.address == bleDevice.address }
@@ -82,6 +116,20 @@ class BleManager(private val context: Context) {
                 currentList.add(bleDevice)
             }
             _scanResults.value = currentList.sortedByDescending { it.isTargetDevice }.sortedByDescending { it.rssi }
+
+            scope.launch {
+                _bleEvents.emit(
+                    BleEvent.ScanResultFound(
+                        deviceName = bleDevice.name,
+                        address = bleDevice.address,
+                        rssi = bleDevice.rssi,
+                        isConnectable = result.isConnectable(),
+                        advertisedServiceUuids = advertisedServiceUuids,
+                        rawAdvertisementHex = rawAdvertisementHex,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -106,6 +154,12 @@ class BleManager(private val context: Context) {
 
     fun connect(address: String) {
         val device = adapter?.getRemoteDevice(address) ?: return
+        // Clear mapping for the new connection attempt.
+        charUuidToServiceUuid.clear()
+        charUuidToCharacteristic.clear()
+        pendingWriteContext = null
+        _discoveredGattServices.value = emptyList()
+
         _connectionState.value = ConnectionState.Connecting
         bluetoothGatt = device.connectGatt(context, false, gattCallback)
     }
@@ -127,60 +181,128 @@ class BleManager(private val context: Context) {
 
     fun readCharacteristic(serviceUuid: UUID, charUuid: UUID) {
         enqueue {
-            val service = bluetoothGatt?.getService(serviceUuid)
-            val characteristic = service?.getCharacteristic(charUuid)
-            if (characteristic != null) {
-                Log.d(TAG, "Reading characteristic: $charUuid")
-                bluetoothGatt?.readCharacteristic(characteristic)
-            } else {
+            val mappedServiceUuid = charUuidToServiceUuid[charUuid]
+            val characteristic = charUuidToCharacteristic[charUuid]
+            if (characteristic == null) {
                 Log.e(TAG, "Characteristic not found for read: $charUuid")
+                return@enqueue
             }
+            if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) {
+                Log.e(TAG, "Characteristic $charUuid does not belong to service $serviceUuid (mapped: $mappedServiceUuid)")
+                return@enqueue
+            }
+            Log.d(TAG, "Reading characteristic: $charUuid")
+            bluetoothGatt?.readCharacteristic(characteristic)
         }
+    }
+
+    fun readCharacteristic(charUuid: UUID) {
+        val serviceUuid = charUuidToServiceUuid[charUuid]
+        if (serviceUuid == null) {
+            Log.e(TAG, "Characteristic not mapped for read: $charUuid")
+            return
+        }
+        readCharacteristic(serviceUuid, charUuid)
+    }
+
+    fun readDescriptor(serviceUuid: UUID, charUuid: UUID, descriptorUuid: UUID) {
+        enqueue {
+            val mappedServiceUuid = charUuidToServiceUuid[charUuid]
+            if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) return@enqueue
+
+            val characteristic = charUuidToCharacteristic[charUuid]
+            if (characteristic == null) {
+                Log.e(TAG, "Characteristic not found for descriptor read: $charUuid")
+                return@enqueue
+            }
+
+            val descriptor = characteristic.getDescriptor(descriptorUuid)
+            if (descriptor == null) {
+                Log.e(TAG, "Descriptor not found for read: $descriptorUuid (char=$charUuid)")
+                return@enqueue
+            }
+            bluetoothGatt?.readDescriptor(descriptor)
+        }
+    }
+
+    fun readDescriptor(charUuid: UUID, descriptorUuid: UUID) {
+        val serviceUuid = charUuidToServiceUuid[charUuid] ?: return
+        readDescriptor(serviceUuid, charUuid, descriptorUuid)
     }
 
     fun writeCharacteristic(serviceUuid: UUID, charUuid: UUID, data: ByteArray, writeType: Int) {
         enqueue {
-            val service = bluetoothGatt?.getService(serviceUuid)
-            val characteristic = service?.getCharacteristic(charUuid)
-            if (characteristic != null) {
-                characteristic.value = data
-                characteristic.writeType = writeType
-                Log.d(TAG, "Writing characteristic: $charUuid, data: ${data.contentToString()}")
-                bluetoothGatt?.writeCharacteristic(characteristic)
-            } else {
+            val mappedServiceUuid = charUuidToServiceUuid[charUuid]
+            val characteristic = charUuidToCharacteristic[charUuid]
+            if (characteristic == null) {
                 Log.e(TAG, "Characteristic not found for write: $charUuid")
+                return@enqueue
             }
+            if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) {
+                Log.e(TAG, "Characteristic $charUuid does not belong to service $serviceUuid (mapped: $mappedServiceUuid)")
+                return@enqueue
+            }
+            pendingWriteContext = PendingWriteContext(serviceUuid = serviceUuid, characteristicUuid = charUuid, writeType = writeType)
+            characteristic.value = data
+            characteristic.writeType = writeType
+            Log.d(TAG, "Writing characteristic: $charUuid, len=${data.size}, writeType=$writeType")
+            bluetoothGatt?.writeCharacteristic(characteristic)
         }
+    }
+
+    fun writeCharacteristic(charUuid: UUID, data: ByteArray, writeType: Int) {
+        val serviceUuid = charUuidToServiceUuid[charUuid]
+        if (serviceUuid == null) {
+            Log.e(TAG, "Characteristic not mapped for write: $charUuid")
+            return
+        }
+        writeCharacteristic(serviceUuid, charUuid, data, writeType)
     }
 
     fun enableNotifications(serviceUuid: UUID, charUuid: UUID) {
         enqueue {
-            setNotification(serviceUuid, charUuid, true, Constants.CCCD_NOTIFY)
+            setNotification(serviceUuid, charUuid, true, Constants.ENABLE_NOTIFICATION)
         }
+    }
+
+    fun enableNotifications(charUuid: UUID) {
+        val serviceUuid = charUuidToServiceUuid[charUuid] ?: return
+        enableNotifications(serviceUuid, charUuid)
     }
 
     fun enableIndications(serviceUuid: UUID, charUuid: UUID) {
         enqueue {
-            setNotification(serviceUuid, charUuid, true, Constants.CCCD_INDICATE)
+            setNotification(serviceUuid, charUuid, true, Constants.ENABLE_INDICATION)
         }
+    }
+
+    fun enableIndications(charUuid: UUID) {
+        val serviceUuid = charUuidToServiceUuid[charUuid] ?: return
+        enableIndications(serviceUuid, charUuid)
     }
 
     fun disableNotifications(serviceUuid: UUID, charUuid: UUID) {
         enqueue {
-            setNotification(serviceUuid, charUuid, false, Constants.CCCD_DISABLE)
+            setNotification(serviceUuid, charUuid, false, Constants.DISABLE_NOTIFICATION)
         }
     }
 
+    fun disableNotifications(charUuid: UUID) {
+        val serviceUuid = charUuidToServiceUuid[charUuid] ?: return
+        disableNotifications(serviceUuid, charUuid)
+    }
+
     private fun setNotification(serviceUuid: UUID, charUuid: UUID, enable: Boolean, cccdValue: ByteArray) {
-        val service = bluetoothGatt?.getService(serviceUuid)
-        val characteristic = service?.getCharacteristic(charUuid)
-        if (characteristic != null) {
-            bluetoothGatt?.setCharacteristicNotification(characteristic, enable)
-            val descriptor = characteristic.getDescriptor(Constants.CCCD_UUID)
-            if (descriptor != null) {
-                descriptor.value = cccdValue
-                bluetoothGatt?.writeDescriptor(descriptor)
-            }
+        val mappedServiceUuid = charUuidToServiceUuid[charUuid]
+        val characteristic = charUuidToCharacteristic[charUuid]
+        if (characteristic == null) return
+        if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) return
+
+        bluetoothGatt?.setCharacteristicNotification(characteristic, enable)
+        val descriptor = characteristic.getDescriptor(Constants.CCCD_UUID)
+        if (descriptor != null) {
+            descriptor.value = cccdValue
+            bluetoothGatt?.writeDescriptor(descriptor)
         }
     }
 
@@ -189,7 +311,7 @@ class BleManager(private val context: Context) {
             if (status == 133) {
                 Log.e(TAG, "GATT error 133 — likely connection collision or device busy")
                 _connectionState.value = ConnectionState.Error("GATT error 133 — Device busy or connection collision")
-                scope.launch { _gattEvents.emit(GattEvent.GattError(133, "Connection failed (133)")) }
+                scope.launch { _bleEvents.emit(BleEvent.OperationFailed("GATT error 133 — Device busy or connection collision", System.currentTimeMillis())) }
                 return
             }
 
@@ -198,12 +320,12 @@ class BleManager(private val context: Context) {
                     Log.d(TAG, "Connected to GATT server")
                     _connectionState.value = ConnectionState.Connected
                     gatt.requestMtu(512)
-                    scope.launch { _gattEvents.emit(GattEvent.ConnectionChanged(ConnectionState.Connected)) }
+                    scope.launch { _bleEvents.emit(BleEvent.ConnectionStateChanged(ConnectionState.Connected, System.currentTimeMillis())) }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     Log.d(TAG, "Disconnected from GATT server")
                     _connectionState.value = ConnectionState.Disconnected
-                    scope.launch { _gattEvents.emit(GattEvent.ConnectionChanged(ConnectionState.Disconnected)) }
+                    scope.launch { _bleEvents.emit(BleEvent.ConnectionStateChanged(ConnectionState.Disconnected, System.currentTimeMillis())) }
                     if (autoReconnect) {
                         Handler(Looper.getMainLooper()).postDelayed({
                             connect(gatt.device.address)
@@ -217,37 +339,133 @@ class BleManager(private val context: Context) {
             Log.d(TAG, "onServicesDiscovered: $status")
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _connectionState.value = ConnectionState.Ready
+
+                // Build a runtime discovery snapshot and mapping for UUID lookups.
+                val discoveredServices = gatt.services.map { service ->
+                    val discoveredCharacteristics = service.characteristics.map { characteristic ->
+                        val discoveredDescriptors = characteristic.descriptors.map { descriptor ->
+                            DiscoveredGattDescriptor(
+                                uuid = descriptor.uuid,
+                                valueHex = descriptor.value?.toHexString()
+                            )
+                        }
+                        DiscoveredGattCharacteristic(
+                            uuid = characteristic.uuid,
+                            properties = characteristic.properties,
+                            descriptors = discoveredDescriptors
+                        )
+                    }
+                    DiscoveredGattService(
+                        uuid = service.uuid,
+                        name = null,
+                        characteristics = discoveredCharacteristics
+                    )
+                }
+
+                // Build UUID -> runtime object maps for safe operations.
+                charUuidToServiceUuid.clear()
+                charUuidToCharacteristic.clear()
+                gatt.services.forEach { service ->
+                    val serviceUuid = service.uuid
+                    service.characteristics.forEach { characteristic ->
+                        charUuidToServiceUuid[characteristic.uuid] = serviceUuid
+                        charUuidToCharacteristic[characteristic.uuid] = characteristic
+                    }
+                }
+                _discoveredGattServices.value = discoveredServices
             } else {
                 _connectionState.value = ConnectionState.Error("Service discovery failed: $status")
             }
-            scope.launch { _gattEvents.emit(GattEvent.ServicesDiscovered(status)) }
+            scope.launch { _bleEvents.emit(BleEvent.ServicesDiscovered(status, System.currentTimeMillis())) }
         }
 
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             Log.d(TAG, "onCharacteristicRead: ${characteristic.uuid}, status: $status")
-            scope.launch { 
-                _gattEvents.emit(GattEvent.ReadResult(characteristic.uuid, characteristic.value ?: byteArrayOf(), status))
+            val serviceUuid = charUuidToServiceUuid[characteristic.uuid]
+            scope.launch {
+                _bleEvents.emit(
+                    BleEvent.CharacteristicRead(
+                        serviceUuid = serviceUuid,
+                        characteristicUuid = characteristic.uuid,
+                        value = characteristic.value ?: byteArrayOf(),
+                        status = status,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             Log.d(TAG, "onCharacteristicWrite: ${characteristic.uuid}, status: $status")
-            scope.launch { 
-                _gattEvents.emit(GattEvent.WriteResult(characteristic.uuid, status))
+            val serviceUuid = charUuidToServiceUuid[characteristic.uuid]
+            val writeType = pendingWriteContext?.takeIf { it.characteristicUuid == characteristic.uuid }?.writeType
+            if (pendingWriteContext?.characteristicUuid == characteristic.uuid) pendingWriteContext = null
+
+            scope.launch {
+                _bleEvents.emit(
+                    BleEvent.CharacteristicWrite(
+                        serviceUuid = serviceUuid,
+                        characteristicUuid = characteristic.uuid,
+                        status = status,
+                        writeType = writeType ?: BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             Log.d(TAG, "onCharacteristicChanged: ${characteristic.uuid}")
-            scope.launch { 
-                _gattEvents.emit(GattEvent.NotificationReceived(characteristic.uuid, characteristic.value ?: byteArrayOf()))
+            val serviceUuid = charUuidToServiceUuid[characteristic.uuid]
+            val indication = characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
+            scope.launch {
+                _bleEvents.emit(
+                    BleEvent.CharacteristicChanged(
+                        serviceUuid = serviceUuid,
+                        characteristicUuid = characteristic.uuid,
+                        value = characteristic.value ?: byteArrayOf(),
+                        indication = indication,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             Log.d(TAG, "onDescriptorWrite: ${descriptor.uuid}, status: $status")
             scope.launch {
-                _gattEvents.emit(GattEvent.DescriptorWriteResult(descriptor.characteristic.uuid, status))
+                val serviceUuid = charUuidToServiceUuid[descriptor.characteristic.uuid]
+                _bleEvents.emit(
+                    BleEvent.DescriptorWrite(
+                        serviceUuid = serviceUuid,
+                        characteristicUuid = descriptor.characteristic.uuid,
+                        descriptorUuid = descriptor.uuid,
+                        value = descriptor.value,
+                        status = status,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+        override fun onDescriptorRead(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            Log.d(TAG, "onDescriptorRead: ${descriptor.uuid}, status: $status")
+            val serviceUuid = charUuidToServiceUuid[descriptor.characteristic.uuid]
+            scope.launch {
+                _bleEvents.emit(
+                    BleEvent.DescriptorRead(
+                        serviceUuid = serviceUuid,
+                        characteristicUuid = descriptor.characteristic.uuid,
+                        descriptorUuid = descriptor.uuid,
+                        value = descriptor.value,
+                        status = status,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
             }
         }
 
@@ -258,7 +476,7 @@ class BleManager(private val context: Context) {
             }
             _connectionState.value = ConnectionState.Connected // Ensure we move to Connected state before discovery
             discoverServices() // Automatically discover services after MTU request per spec
-            scope.launch { _gattEvents.emit(GattEvent.MtuChanged(mtu, status)) }
+            scope.launch { _bleEvents.emit(BleEvent.MtuChanged(mtu, status, System.currentTimeMillis())) }
         }
     }
 }

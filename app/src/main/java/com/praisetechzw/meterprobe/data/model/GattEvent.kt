@@ -2,13 +2,84 @@ package com.praisetechzw.meterprobe.data.model
 
 import java.util.UUID
 
-sealed class GattEvent {
-    data class ReadResult(val uuid: UUID, val data: ByteArray, val status: Int) : GattEvent()
-    data class WriteResult(val uuid: UUID, val status: Int) : GattEvent()
-    data class NotificationReceived(val uuid: UUID, val data: ByteArray) : GattEvent()
-    data class GattError(val status: Int, val message: String) : GattEvent()
-    data class ConnectionChanged(val state: ConnectionState) : GattEvent()
-    data class ServicesDiscovered(val status: Int) : GattEvent()
-    data class MtuChanged(val mtuSize: Int, val status: Int) : GattEvent()
-    data class DescriptorWriteResult(val charUuid: UUID, val status: Int) : GattEvent()
+/**
+ * Authoritative BLE event stream emitted by [com.praisetechzw.meterprobe.ble.BleManager].
+ *
+ * Notes:
+ * - `occurredAt` is the time the event was observed inside the BLE callback.
+ * - Service/descriptor UUIDs can be nullable when the mapping is temporarily missing.
+ */
+sealed class BleEvent(open val occurredAt: Long) {
+    data class ScanResultFound(
+        val deviceName: String,
+        val address: String,
+        val rssi: Int,
+        val isConnectable: Boolean,
+        val advertisedServiceUuids: List<UUID>?,
+        val rawAdvertisementHex: String?,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class ConnectionStateChanged(
+        val state: ConnectionState,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class ServicesDiscovered(
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class MtuChanged(
+        val mtuSize: Int,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class CharacteristicRead(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val value: ByteArray,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class CharacteristicWrite(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val status: Int,
+        val writeType: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class CharacteristicChanged(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val value: ByteArray,
+        val indication: Boolean,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class DescriptorRead(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val descriptorUuid: UUID,
+        val value: ByteArray?,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class DescriptorWrite(
+        val serviceUuid: UUID?,
+        val characteristicUuid: UUID,
+        val descriptorUuid: UUID,
+        val value: ByteArray?,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class OperationFailed(
+        val message: String,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
 }

@@ -36,8 +36,13 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
                 "RX" -> log.direction == "RX"
                 else -> true
             }
-            val matchSearch = if (currentSearch.isEmpty()) true 
-                             else log.characteristicUuid.contains(currentSearch, ignoreCase = true) || log.payloadHex.contains(currentSearch, ignoreCase = true)
+                val matchSearch = if (currentSearch.isEmpty()) true
+                else {
+                    val charUuid = log.characteristicUuid
+                    val payloadHex = log.payloadHex
+                    (charUuid?.contains(currentSearch, ignoreCase = true) == true) ||
+                        (payloadHex?.contains(currentSearch, ignoreCase = true) == true)
+                }
             matchDirection && matchSearch
         }
         LogUiState(logs = filtered, filter = currentFilter, search = currentSearch)
@@ -73,7 +78,10 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
                     out.write("MeterProbe Packet Log — ${timestamp.toReadableTimestamp()}\n".toByteArray())
                     out.write("=========================================\n\n".toByteArray())
                     logs.forEach { log ->
-                        val line = "[${log.timestamp.toReadableTimestamp()}] ${log.direction}  UUID:${log.characteristicUuid.take(8)}  HEX:${log.payloadHex}  ASCII:${log.payloadAscii}\n"
+                        val uuidShort = log.characteristicUuid?.take(8) ?: "--"
+                        val hex = log.payloadHex ?: ""
+                        val ascii = log.payloadAscii ?: ""
+                        val line = "[${log.timestamp.toReadableTimestamp()}] ${log.direction}  UUID:${uuidShort}  HEX:${hex}  ASCII:${ascii}\n"
                         out.write(line.toByteArray())
                     }
                 }

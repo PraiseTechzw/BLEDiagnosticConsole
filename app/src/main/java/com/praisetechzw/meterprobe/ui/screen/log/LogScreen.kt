@@ -108,16 +108,26 @@ fun LogScreen(
 fun LogItem(log: PacketLogEntity) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val directionLabel = when (log.direction) {
+                "TX" -> "TX ↑"
+                "RX" -> "RX ↓"
+                else -> "${log.direction} •"
+            }
+            val directionColor = when (log.direction) {
+                "TX" -> TxGreen
+                "RX" -> RxBlue
+                else -> Color.Gray
+            }
             Text(
-                if (log.direction == "TX") "TX ↑" else "RX ↓",
-                color = if (log.direction == "TX") TxGreen else RxBlue,
+                directionLabel,
+                color = directionColor,
                 fontWeight = FontWeight.Black,
                 fontSize = 12.sp,
                 modifier = Modifier.width(40.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                log.characteristicUuid,
+                log.characteristicUuid ?: "--",
                 fontSize = 11.sp,
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                 color = Color.Gray,
@@ -133,13 +143,13 @@ fun LogItem(log: PacketLogEntity) {
         Spacer(modifier = Modifier.height(8.dp))
         
         Text(
-            log.payloadHex,
+            log.payloadHex ?: "",
             color = CyanAccent,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             fontSize = 14.sp
         )
         Text(
-            log.payloadAscii,
+            log.payloadAscii ?: "",
             color = Color.DarkGray,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             fontSize = 12.sp

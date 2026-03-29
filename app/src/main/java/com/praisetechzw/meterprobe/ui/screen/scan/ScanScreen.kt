@@ -38,6 +38,8 @@ fun ScanScreen(
     viewModel: ScanViewModel = viewModel(factory = ScanViewModel.Factory(bleRepository))
 ) {
     val state by viewModel.uiState.collectAsState()
+    var nameFilter by remember { mutableStateOf("") }
+    var serviceUuidFilter by remember { mutableStateOf("") }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -75,10 +77,45 @@ fun ScanScreen(
                     Text("No devices found. Tap Bluetooth icon to scan.", color = Color.Gray)
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                    items(state.devices) { device ->
-                        DeviceItem(device) {
-                            navController.navigate("device/${device.address}")
+                val filtered = state.devices.filter { device ->
+                    val matchesName = if (nameFilter.isBlank()) true else
+                        device.name.contains(nameFilter, ignoreCase = true) || device.address.contains(nameFilter, ignoreCase = true)
+
+                    val matchesService = if (serviceUuidFilter.isBlank()) true else {
+                        device.advertisedServiceUuids?.any { it.toString().contains(serviceUuidFilter, ignoreCase = true) } == true
+                    }
+                    matchesName && matchesService
+                }
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TextField(
+                        value = nameFilter,
+                        onValueChange = { nameFilter = it },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        placeholder = { Text("Filter by name or address") }
+                    )
+
+                    TextField(
+                        value = serviceUuidFilter,
+                        onValueChange = { serviceUuidFilter = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        placeholder = { Text("Filter by advertised service UUID (substring)") }
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        items(filtered) { device ->
+                            DeviceItem(device) {
+                                bleRepository.setSelectedDevice(
+                                    com.praisetechzw.meterprobe.data.model.SelectedBleDevice(
+                                        device.name,
+                                        device.address
+                                    )
+                                )
+                                navController.navigate("device/${device.address}")
+                            }
                         }
                     }
                 }
@@ -114,6 +151,35 @@ fun DeviceItem(device: BleDevice, onClick: () -> Unit) {
                     }
                 }
                 Text(device.address, fontSize = 12.sp, color = Color.Gray, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+
+                val connectableLabel = if (device.isConnectable) "YES" else "NO"
+                Text(
+                    text = "Connectable: $connectableLabel",
+                    fontSize = 11.sp,
+                    color = Color.Gray
+                )
+
+                val servicesPreview = device.advertisedServiceUuids
+                    ?.take(3)
+                    ?.map { it.toString().take(8) + "..." } ?: emptyList()
+
+                if (servicesPreview.isNotEmpty()) {
+                    Text(
+                        text = "Services: ${servicesPreview.joinToString(", ")}" +
+                            if ((device.advertisedServiceUuids?.size ?: 0) > 3) " +${(device.advertisedServiceUuids?.size ?: 0) - 3}" else "",
+                        fontSize = 11.sp,
+                        color = CyanAccent
+                    )
+                }
+
+                device.rawAdvertisementHex?.let { adv ->
+                    Text(
+                        text = "ADV HEX: ${adv.take(32)}${if (adv.length > 32) "..." else ""}",
+                        fontSize = 10.sp,
+                        color = Color.Gray,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("${device.rssi} dBm", color = CyanAccent, fontWeight = FontWeight.Bold)

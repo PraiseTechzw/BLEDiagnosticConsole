@@ -57,5 +57,13 @@ fun AppNavigation(
             val service = backStackEntry.arguments?.getString("service") ?: ""
             ConsoleScreen(navController, uuid, service, bleRepository)
         }
+
+        composable(
+            route = "diagnostic/{address}",
+            arguments = listOf(navArgument("address") { defaultValue = "none" })
+        ) { backStackEntry ->
+            val address = backStackEntry.arguments?.getString("address") ?: "none"
+            com.praisetechzw.meterprobe.ui.screen.diagnostic.DiagnosticScreen(navController, address, bleRepository)
+        }
     }
 }

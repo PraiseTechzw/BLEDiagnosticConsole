@@ -1,16 +1,23 @@
 package com.praisetechzw.meterprobe.repository
 
 import com.praisetechzw.meterprobe.ble.BleManager
+import android.bluetooth.BluetoothGatt
 import com.praisetechzw.meterprobe.data.db.PacketLogDao
 import com.praisetechzw.meterprobe.data.db.PacketLogEntity
 import com.praisetechzw.meterprobe.data.db.SessionDao
 import com.praisetechzw.meterprobe.data.db.SessionEntity
-import com.praisetechzw.meterprobe.data.model.GattEvent
+import com.praisetechzw.meterprobe.data.model.BleEvent
+import com.praisetechzw.meterprobe.data.model.ConnectionState
+import com.praisetechzw.meterprobe.util.Constants
 import com.praisetechzw.meterprobe.util.HexUtils.toHexString
 import com.praisetechzw.meterprobe.util.HexUtils.toPrintableAscii
+import com.praisetechzw.meterprobe.util.HexUtils.hexToByteArray
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import com.praisetechzw.meterprobe.data.model.SelectedBleDevice
 
 class BleRepository(
     private val bleManager: BleManager,
@@ -19,91 +26,404 @@ class BleRepository(
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var currentSessionId: Long? = null
+    private var currentDeviceIdentifier: String? = null
 
     val scanResults = bleManager.scanResults
     val connectionState = bleManager.connectionState
-    val gattEvents = bleManager.gattEvents
+    val isConnected = connectionState.map { it is ConnectionState.Connected }.stateIn(scope, SharingStarted.Eagerly, false)
+    val discoveredGattServices = bleManager.discoveredGattServices
+    val bleEvents = bleManager.bleEvents
     val mtuSize = bleManager.mtuSize
 
+    // Used by synchronous "read and wait" flows (snapshot/diagnostics).
+    private val pendingReadHex: ConcurrentHashMap<UUID, CompletableDeferred<String>> = ConcurrentHashMap()
+
+    private val _selectedDevice = MutableStateFlow<SelectedBleDevice?>(null)
+    val selectedDevice = _selectedDevice.asStateFlow()
+
+    fun setSelectedDevice(device: SelectedBleDevice?) {
+        _selectedDevice.value = device
+    }
+
     init {
+        // Evidence recorder: persist every relevant BLE event, tied to the active session.
         scope.launch {
-            gattEvents.collect { event ->
-                handleGattEvent(event)
+            bleEvents.collect { event ->
+                handleBleEvent(event)
             }
         }
     }
 
-    private suspend fun handleGattEvent(event: GattEvent) {
+    private suspend fun handleBleEvent(event: BleEvent) {
+        val sessionId = currentSessionId
+        val deviceIdentifier = currentDeviceIdentifier
+
         when (event) {
-            is GattEvent.ReadResult -> logPacket("RX", event.uuid, event.data, event.status)
-            is GattEvent.WriteResult -> logPacket("TX", event.uuid, byteArrayOf(), event.status) // Note: actual data should be passed if available
-            is GattEvent.NotificationReceived -> logPacket("RX", event.uuid, event.data, 0)
-            is GattEvent.ConnectionChanged -> {
-                if (event.state is com.praisetechzw.meterprobe.data.model.ConnectionState.Connected) {
-                    val lastScan = scanResults.value.firstOrNull { it.address != null } ?: return
-                    currentSessionId = sessionDao.insert(
-                        SessionEntity(
-                            deviceName = lastScan.name,
-                            macAddress = lastScan.address,
-                            connectedAt = System.currentTimeMillis()
-                        )
+            is BleEvent.ScanResultFound -> {
+                // Scanning is not tied to a forensic session by default.
+                // We intentionally avoid persisting every advertisement to Room to prevent DB spam.
+                // If/when we add an "Evidence Recorder: scan capture" mode, we can persist these.
+            }
+
+            is BleEvent.ConnectionStateChanged -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = "CONNECTION_STATE",
+                        serviceUuid = null,
+                        characteristicUuid = null,
+                        descriptorUuid = null,
+                        payloadHex = null,
+                        payloadSize = null,
+                        payloadAscii = null,
+                        gattStatus = null,
+                        writeType = null,
+                        mtuAtTime = null,
+                        errorMessage = event.state.toString(),
                     )
-                } else if (event.state is com.praisetechzw.meterprobe.data.model.ConnectionState.Disconnected) {
-                    currentSessionId?.let { id ->
-                        val lastSession = sessionDao.getLastSession()
-                        if (lastSession != null && lastSession.id == id) {
-                            sessionDao.update(lastSession.copy(disconnectedAt = System.currentTimeMillis()))
-                        }
+                )
+
+                if (event.state is ConnectionState.Disconnected) {
+                    // Mark session end when the OS notifies disconnect.
+                    val activeSessionId = currentSessionId ?: return
+                    val endedAt = System.currentTimeMillis()
+                    val last = sessionDao.getLastSession()
+                    val toUpdate = last?.takeIf { it.id == activeSessionId }
+                    if (toUpdate != null) {
+                        sessionDao.update(
+                            toUpdate.copy(
+                                disconnectedAt = endedAt,
+                            )
+                        )
                     }
                     currentSessionId = null
+                    currentDeviceIdentifier = null
                 }
             }
-            else -> {}
-        }
-    }
 
-    private suspend fun logPacket(direction: String, uuid: java.util.UUID, data: ByteArray, status: Int) {
-        packetLogDao.insert(
-            PacketLogEntity(
-                timestamp = System.currentTimeMillis(),
-                direction = direction,
-                characteristicUuid = uuid.toString(),
-                serviceUuid = "unknown", // Potentially pass service UUID from BleManager or keep a map
-                payloadHex = data.toHexString(),
-                payloadAscii = data.toPrintableAscii(),
-                gattStatus = status
-            )
-        )
+            is BleEvent.ServicesDiscovered -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = "SERVICES_DISCOVERED",
+                        gattStatus = event.status,
+                    )
+                )
+            }
+
+            is BleEvent.MtuChanged -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = "MTU_CHANGED",
+                        gattStatus = event.status,
+                        mtuAtTime = event.mtuSize,
+                    )
+                )
+            }
+
+            is BleEvent.CharacteristicRead -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "RX",
+                        eventType = "RX_READ",
+                        serviceUuid = event.serviceUuid?.toString(),
+                        characteristicUuid = event.characteristicUuid.toString(),
+                        descriptorUuid = null,
+                        payloadHex = event.value.toHexString(),
+                        payloadSize = event.value.size,
+                        payloadAscii = event.value.toPrintableAscii(),
+                        gattStatus = event.status,
+                        writeType = null,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = null,
+                    )
+                )
+
+                pendingReadHex.remove(event.characteristicUuid)?.let { deferred ->
+                    if (!deferred.isCompleted) deferred.complete(event.value.toHexString())
+                }
+            }
+
+            is BleEvent.CharacteristicWrite -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "TX",
+                        eventType = "TX_WRITE_RESULT",
+                        serviceUuid = event.serviceUuid?.toString(),
+                        characteristicUuid = event.characteristicUuid.toString(),
+                        descriptorUuid = null,
+                        payloadHex = null,
+                        payloadSize = null,
+                        payloadAscii = null,
+                        gattStatus = event.status,
+                        writeType = event.writeType,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = if (event.status == BluetoothGatt.GATT_SUCCESS) null else "GATT write status=${
+                            event.status
+                        }",
+                    )
+                )
+            }
+
+            is BleEvent.CharacteristicChanged -> {
+                if (sessionId == null) return
+                val type = if (event.indication) "RX_INDICATION" else "RX_NOTIFICATION"
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "RX",
+                        eventType = type,
+                        serviceUuid = event.serviceUuid?.toString(),
+                        characteristicUuid = event.characteristicUuid.toString(),
+                        descriptorUuid = null,
+                        payloadHex = event.value.toHexString(),
+                        payloadSize = event.value.size,
+                        payloadAscii = event.value.toPrintableAscii(),
+                        gattStatus = null,
+                        writeType = null,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = null,
+                    )
+                )
+            }
+
+            is BleEvent.DescriptorRead -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = "DESCRIPTOR_READ",
+                        serviceUuid = event.serviceUuid?.toString(),
+                        characteristicUuid = event.characteristicUuid.toString(),
+                        descriptorUuid = event.descriptorUuid.toString(),
+                        payloadHex = event.value?.toHexString(),
+                        payloadSize = event.value?.size,
+                        payloadAscii = event.value?.toPrintableAscii(),
+                        gattStatus = event.status,
+                        writeType = null,
+                        mtuAtTime = null,
+                        errorMessage = null,
+                    )
+                )
+            }
+
+            is BleEvent.DescriptorWrite -> {
+                if (sessionId == null) return
+                val cccdChanged = event.descriptorUuid == Constants.CCCD_UUID
+                val eventType = if (cccdChanged) "CCCD_CHANGED" else "DESCRIPTOR_WRITE"
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = eventType,
+                        serviceUuid = event.serviceUuid?.toString(),
+                        characteristicUuid = event.characteristicUuid.toString(),
+                        descriptorUuid = event.descriptorUuid.toString(),
+                        payloadHex = event.value?.toHexString(),
+                        payloadSize = event.value?.size,
+                        payloadAscii = event.value?.toPrintableAscii(),
+                        gattStatus = event.status,
+                        writeType = null,
+                        mtuAtTime = null,
+                        errorMessage = null,
+                    )
+                )
+            }
+
+            is BleEvent.OperationFailed -> {
+                if (sessionId == null) return
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = event.occurredAt,
+                        direction = "INTERNAL",
+                        eventType = "OPERATION_FAILED",
+                        serviceUuid = null,
+                        characteristicUuid = null,
+                        descriptorUuid = null,
+                        payloadHex = null,
+                        payloadSize = null,
+                        payloadAscii = null,
+                        gattStatus = null,
+                        writeType = null,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = event.message,
+                    )
+                )
+            }
+        }
     }
 
     fun startScan() = bleManager.startScan()
     fun stopScan() = bleManager.stopScan()
-    fun connect(address: String) = bleManager.connect(address)
-    fun disconnect() = bleManager.disconnect()
+
+    suspend fun connect(address: String) {
+        // Ensure any previous session is ended (best-effort). We primarily rely on DISCONNECTED callbacks.
+        if (currentSessionId != null) {
+            try {
+                bleManager.disconnect()
+            } catch (_: Exception) {
+                // ignore; we'll rely on callback ordering
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val selected = selectedDevice.value
+        val session = SessionEntity(
+            deviceName = selected?.name,
+            macAddress = address,
+            connectedAt = now,
+            disconnectedAt = null,
+            sessionName = null,
+            tags = null,
+            noteText = "",
+            appVersion = null,
+            androidVersion = null,
+            mtuAtConnect = mtuSize.value,
+        )
+        currentSessionId = sessionDao.insert(session)
+        currentDeviceIdentifier = address
+        bleManager.connect(address)
+    }
+
+    suspend fun disconnect() {
+        bleManager.disconnect()
+    }
+
     fun discoverServices() = bleManager.discoverServices()
-    fun readCharacteristic(serviceUuid: UUID, charUuid: UUID) = bleManager.readCharacteristic(serviceUuid, charUuid)
-    
+
+    fun readCharacteristic(serviceUuid: UUID, charUuid: UUID) {
+        bleManager.readCharacteristic(serviceUuid, charUuid)
+    }
+
+    fun readDescriptor(serviceUuid: UUID, charUuid: UUID, descriptorUuid: UUID) {
+        bleManager.readDescriptor(serviceUuid, charUuid, descriptorUuid)
+    }
+
+    fun enableNotifications(serviceUuid: UUID, charUuid: UUID) {
+        bleManager.enableNotifications(serviceUuid, charUuid)
+    }
+
+    fun enableIndications(serviceUuid: UUID, charUuid: UUID) {
+        bleManager.enableIndications(serviceUuid, charUuid)
+    }
+
+    fun disableNotifications(serviceUuid: UUID, charUuid: UUID) {
+        bleManager.disableNotifications(serviceUuid, charUuid)
+    }
+
+    fun enableNotifications(charUuid: UUID) {
+        bleManager.enableNotifications(charUuid)
+    }
+
+    suspend fun readCharacteristic(charUuid: UUID): String {
+        val deferred = CompletableDeferred<String>()
+        pendingReadHex[charUuid] = deferred
+        bleManager.readCharacteristic(charUuid)
+        return try {
+            withTimeout(2500) {
+                deferred.await()
+            }
+        } catch (_: Exception) {
+            pendingReadHex.remove(charUuid)
+            "timeout"
+        }
+    }
+
     fun writeCharacteristic(serviceUuid: UUID, charUuid: UUID, data: ByteArray, writeType: Int) {
-        // Log TX before sending so we have the payload stored
-        scope.launch {
-            packetLogDao.insert(
-                PacketLogEntity(
-                    timestamp = System.currentTimeMillis(),
-                    direction = "TX",
-                    characteristicUuid = charUuid.toString(),
-                    serviceUuid = serviceUuid.toString(),
-                    payloadHex = data.toHexString(),
-                    payloadAscii = data.toPrintableAscii(),
-                    gattStatus = 0
+        val sessionId = currentSessionId
+        val deviceIdentifier = currentDeviceIdentifier
+        val hexData = data.toHexString()
+        val asciiPreview = data.toPrintableAscii()
+
+        if (sessionId != null) {
+            scope.launch {
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = System.currentTimeMillis(),
+                        direction = "TX",
+                        eventType = "TX_WRITE_ATTEMPT",
+                        serviceUuid = serviceUuid.toString(),
+                        characteristicUuid = charUuid.toString(),
+                        descriptorUuid = null,
+                        payloadHex = hexData,
+                        payloadSize = data.size,
+                        payloadAscii = asciiPreview,
+                        gattStatus = null,
+                        writeType = writeType,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = null,
+                    )
                 )
-            )
+            }
         }
         bleManager.writeCharacteristic(serviceUuid, charUuid, data, writeType)
     }
 
-    fun enableNotifications(serviceUuid: UUID, charUuid: UUID) = bleManager.enableNotifications(serviceUuid, charUuid)
-    fun enableIndications(serviceUuid: UUID, charUuid: UUID) = bleManager.enableIndications(serviceUuid, charUuid)
-    fun disableNotifications(serviceUuid: UUID, charUuid: UUID) = bleManager.disableNotifications(serviceUuid, charUuid)
+    fun writeCharacteristic(charUuid: UUID, hexData: String, writeType: Int) {
+        // This path is used by the diagnostic workflow. We must resolve the actual service at runtime.
+        val data = hexData.hexToByteArray()
+        val sessionId = currentSessionId
+        val deviceIdentifier = currentDeviceIdentifier
+        if (data.isNotEmpty() && sessionId != null) {
+            // Runtime-resolve the actual service for evidence correctness.
+            val serviceUuid = bleManager.resolveServiceUuidForCharacteristic(charUuid)
+
+            scope.launch {
+                packetLogDao.insert(
+                    PacketLogEntity(
+                        sessionId = sessionId,
+                        deviceIdentifier = deviceIdentifier,
+                        timestamp = System.currentTimeMillis(),
+                        direction = "TX",
+                        eventType = "TX_WRITE_ATTEMPT",
+                        serviceUuid = serviceUuid?.toString(),
+                        characteristicUuid = charUuid.toString(),
+                        descriptorUuid = null,
+                        payloadHex = hexData,
+                        payloadSize = data.size,
+                        payloadAscii = data.toPrintableAscii(),
+                        gattStatus = null,
+                        writeType = writeType,
+                        mtuAtTime = mtuSize.value,
+                        errorMessage = null,
+                    )
+                )
+            }
+        }
+        bleManager.writeCharacteristic(charUuid, data, writeType)
+    }
 
     fun getLogs(): Flow<List<PacketLogEntity>> = packetLogDao.getAllLogs()
     suspend fun clearLogs() = packetLogDao.deleteAll()
