@@ -7,53 +7,61 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.praisetechzw.meterprobe.data.db.PacketLogEntity
+import com.praisetechzw.meterprobe.data.db.SessionEntity
 import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.util.TimestampUtils.toReadableTimestamp
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+
 import java.io.File
 import java.io.FileOutputStream
 
 data class LogUiState(
+    val sessions: List<SessionEntity> = emptyList(),
     val logs: List<PacketLogEntity> = emptyList(),
-    val filter: String = "ALL",
     val search: String = ""
 )
 
 class LogViewModel(private val repository: BleRepository) : ViewModel() {
 
-    private val _filter = MutableStateFlow("ALL")
     private val _search = MutableStateFlow("")
 
     val uiState: StateFlow<LogUiState> = combine(
+        repository.getAllSessions(),
         repository.getLogs(),
-        _filter,
         _search
-    ) { logList, currentFilter, currentSearch ->
-        val filtered = logList.filter { log ->
-            val matchDirection = when (currentFilter) {
-                "TX" -> log.direction == "TX"
-                "RX" -> log.direction == "RX"
-                else -> true
+    ) { sessionList, logList, currentSearch ->
+        val filtered = sessionList.filter { session ->
+            if (currentSearch.isEmpty()) true
+            else {
+                (session.deviceName?.contains(currentSearch, ignoreCase = true) == true) ||
+                (session.macAddress?.contains(currentSearch, ignoreCase = true) == true) ||
+                (session.sessionName?.contains(currentSearch, ignoreCase = true) == true)
             }
-                val matchSearch = if (currentSearch.isEmpty()) true
-                else {
-                    val charUuid = log.characteristicUuid
-                    val payloadHex = log.payloadHex
-                    (charUuid?.contains(currentSearch, ignoreCase = true) == true) ||
-                        (payloadHex?.contains(currentSearch, ignoreCase = true) == true)
-                }
-            matchDirection && matchSearch
         }
-        LogUiState(logs = filtered, filter = currentFilter, search = currentSearch)
+        LogUiState(
+            sessions = filtered,
+            logs = logList,
+            search = currentSearch
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LogUiState())
-
-    fun setFilter(filter: String) {
-        _filter.value = filter
-    }
 
     fun updateSearch(search: String) {
         _search.value = search
+    }
+
+    fun clearSessions() {
+        viewModelScope.launch { 
+            repository.clearSessions()
+            repository.clearLogs()
+        }
+    }
+
+    fun deleteSession(sessionId: Long) {
+        viewModelScope.launch {
+            repository.deleteSession(sessionId)
+            repository.deleteLogsForSession(sessionId)
+        }
     }
 
     fun clearLogs() {

@@ -17,7 +17,9 @@ import com.praisetechzw.meterprobe.ui.navigation.AppNavigation
 import com.praisetechzw.meterprobe.ui.navigation.BottomNavItem
 import com.praisetechzw.meterprobe.ui.theme.DarkBackground
 import com.praisetechzw.meterprobe.ui.theme.DarkSurface
-import com.praisetechzw.meterprobe.ui.theme.MeterProbeTheme
+import com.praisetechzw.meterprobe.ui.theme.BleDiagnosticTheme
+import kotlin.collections.listOf
+import kotlin.collections.any
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,27 +29,30 @@ class MainActivity : ComponentActivity() {
             val bleRepository = app.bleRepository
             val navController = rememberNavController()
             
-            MeterProbeTheme {
+            BleDiagnosticTheme {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
                 
                 // Only show bottom nav on top-level destinations
-                val showBottomNav = currentDestination?.route in listOf(
+                val topLevelRoutes = listOf(
+                    BottomNavItem.Dashboard.route,
                     BottomNavItem.Scan.route,
+                    BottomNavItem.Lab.route,
                     BottomNavItem.Log.route,
-                    BottomNavItem.Snapshot.route
+                    BottomNavItem.Settings.route
                 )
+                val showBottomNav = currentDestination?.route in topLevelRoutes
 
                 Scaffold(
                     bottomBar = {
                         if (showBottomNav) {
                                     NavigationBar(containerColor = DarkSurface) {
-                                        val selectedDevice by bleRepository.selectedDevice.collectAsState()
                                         val items = listOf(
+                                            BottomNavItem.Dashboard,
                                             BottomNavItem.Scan, 
-                                            BottomNavItem.Log, 
-                                            BottomNavItem.Diagnostic,
-                                            BottomNavItem.Snapshot
+                                            BottomNavItem.Lab,
+                                            BottomNavItem.Log,
+                                            BottomNavItem.Settings
                                         )
                                         items.forEach { item ->
                                             NavigationBarItem(
@@ -55,11 +60,7 @@ class MainActivity : ComponentActivity() {
                                                 label = { Text(item.title) },
                                                 selected = currentDestination?.hierarchy?.any { it.route?.startsWith(item.route) == true } == true,
                                                 onClick = {
-                                                    val route = if (item == BottomNavItem.Diagnostic) {
-                                                        "diagnostic/${selectedDevice?.address ?: "none"}"
-                                                    } else {
-                                                        item.route
-                                                    }
+                                                    val route = item.route
                                                     navController.navigate(route) {
                                                 popUpTo(navController.graph.findStartDestination().id) {
                                                     saveState = true

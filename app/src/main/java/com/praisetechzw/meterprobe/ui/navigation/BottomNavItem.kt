@@ -11,8 +11,9 @@ sealed class BottomNavItem(
     val title: String,
     val icon: ImageVector
 ) {
+    object Dashboard : BottomNavItem("dashboard", "Home", Icons.Default.Home)
     object Scan : BottomNavItem("scan", "Scanner", Icons.Default.Radar)
-    object Log : BottomNavItem("log", "Logs", Icons.Default.List)
-    object Diagnostic : BottomNavItem("diagnostic/{address}", "Diagnostic", Icons.Default.Assessment)
-    object Snapshot : BottomNavItem("snapshot", "Snapshot", Icons.Default.Assessment) // Re-using assessment icon for snapshot too
+    object Lab : BottomNavItem("lab", "Lab", Icons.Default.Science)
+    object Log : BottomNavItem("log", "Logs", Icons.Default.ReceiptLong)
+    object Settings : BottomNavItem("settings", "Settings", Icons.Default.Settings)
 }

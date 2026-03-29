@@ -40,6 +40,7 @@ fun ScanScreen(
     val state by viewModel.uiState.collectAsState()
     var nameFilter by remember { mutableStateOf("") }
     var serviceUuidFilter by remember { mutableStateOf("") }
+    
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -56,25 +57,100 @@ fun ScanScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("MeterProbe Scanner") },
-                actions = {
-                    IconButton(onClick = {
-                        permissionLauncher.launch(permissions.toTypedArray())
-                    }) {
-                        Icon(
-                            if (state.isScanning) Icons.Default.BluetoothSearching else Icons.Default.Bluetooth,
-                            contentDescription = "Scan",
-                            tint = if (state.isScanning) CyanAccent else LocalContentColor.current
-                        )
+                title = {
+                    Column {
+                        Text("Protocol Scanner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        Text("Active BLE Forensic Signal Capture", style = MaterialTheme.typography.labelSmall, color = CyanAccent.copy(alpha = 0.6f))
                     }
-                }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { permissionLauncher.launch(permissions.toTypedArray()) },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (state.isScanning) CyanAccent.copy(alpha = 0.1f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (state.isScanning) CyanAccent else OutlineGray)
+                        ) {
+                            Icon(
+                                if (state.isScanning) Icons.Default.BluetoothSearching else Icons.Default.Bluetooth,
+                                contentDescription = "Scan",
+                                tint = if (state.isScanning) CyanAccent else Color.Gray,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkBackground)
             )
-        }
+        },
+        containerColor = DarkBackground
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            
+            // Search / Filter Header
+            Surface(
+                color = DarkSurface,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                tonalElevation = 4.dp
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    OutlinedTextField(
+                        value = nameFilter,
+                        onValueChange = { nameFilter = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Filter by Name, Address or Alias...", color = Color.DarkGray) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
+                        label = { Text("FILTER DEVICES") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = OutlineGray,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    
+                    Spacer(modifier = Modifier.height(12.dp))
+                    
+                    OutlinedTextField(
+                        value = serviceUuidFilter,
+                        onValueChange = { serviceUuidFilter = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Service UUID (e.g. 180A)...", color = Color.DarkGray) },
+                        leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null, tint = CyanAccent) },
+                        label = { Text("ADVERTISED SERVICES") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = OutlineGray,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            }
+
             if (state.devices.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No devices found. Tap Bluetooth icon to scan.", color = Color.Gray)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(48.dp),
+                            color = if (state.isScanning) CyanAccent else Color.Transparent,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text(
+                            if (state.isScanning) "SCANNING FREQUENCIES..." else "INACTIVE\nSTART SCAN TO DISCOVER DEVICES",
+                            color = Color.DarkGray,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = androidx.compose.ui.text.TextStyle(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        )
+                    }
                 }
             } else {
                 val filtered = state.devices.filter { device ->
@@ -87,35 +163,20 @@ fun ScanScreen(
                     matchesName && matchesService
                 }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    TextField(
-                        value = nameFilter,
-                        onValueChange = { nameFilter = it },
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        placeholder = { Text("Filter by name or address") }
-                    )
-
-                    TextField(
-                        value = serviceUuidFilter,
-                        onValueChange = { serviceUuidFilter = it },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        placeholder = { Text("Filter by advertised service UUID (substring)") }
-                    )
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp)
-                    ) {
-                        items(filtered) { device ->
-                            DeviceItem(device) {
-                                bleRepository.setSelectedDevice(
-                                    com.praisetechzw.meterprobe.data.model.SelectedBleDevice(
-                                        device.name,
-                                        device.address
-                                    )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filtered) { device ->
+                        DeviceItem(device) {
+                            bleRepository.setSelectedDevice(
+                                com.praisetechzw.meterprobe.data.model.SelectedBleDevice(
+                                    device.name,
+                                    device.address
                                 )
-                                navController.navigate("device/${device.address}")
-                            }
+                            )
+                            navController.navigate("device/${device.address}")
                         }
                     }
                 }
@@ -127,64 +188,116 @@ fun ScanScreen(
 @Composable
 fun DeviceItem(device: BleDevice, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { onClick() },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, OutlineGray.copy(alpha = 0.5f))
     ) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Signal Strength Visualization
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = 12.dp)) {
+                SignalStrengthBar(rssi = device.rssi)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "${device.rssi}", 
+                    color = CyanAccent, 
+                    fontWeight = FontWeight.Bold, 
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
             Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    device.name.ifBlank { "UNNAMED_DEVICE" }, 
+                    fontWeight = FontWeight.Black, 
+                    fontSize = 16.sp,
+                    color = if (device.name.isEmpty()) Color.Gray else Color.White
+                )
+                Text(
+                    device.address, 
+                    fontSize = 11.sp, 
+                    color = Color.Gray, 
+                    fontFamily = FontFamily.Monospace
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(device.name, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    if (device.isTargetDevice) {
-                        Spacer(modifier = Modifier.width(8.dp))
+                    if (device.isConnectable) {
                         Surface(
-                            color = CyanAccent,
-                            shape = RoundedCornerShape(4.dp)
+                            shape = CircleShape,
+                            color = TxGreen.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, TxGreen.copy(alpha = 0.3f))
                         ) {
                             Text(
-                                "METER",
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                fontSize = 10.sp,
+                                "CONNECTABLE", 
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                fontSize = 8.sp, 
                                 fontWeight = FontWeight.Black,
-                                color = Color.Black
+                                color = TxGreen
+                            )
+                        }
+                    }
+                    
+                    val serviceCount = device.advertisedServiceUuids?.size ?: 0
+                    if (serviceCount > 0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = RxBlue.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, RxBlue.copy(alpha = 0.3f))
+                        ) {
+                            Text(
+                                "$serviceCount SERVICES", 
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                fontSize = 8.sp, 
+                                fontWeight = FontWeight.Black,
+                                color = RxBlue
                             )
                         }
                     }
                 }
-                Text(device.address, fontSize = 12.sp, color = Color.Gray, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-
-                val connectableLabel = if (device.isConnectable) "YES" else "NO"
-                Text(
-                    text = "Connectable: $connectableLabel",
-                    fontSize = 11.sp,
-                    color = Color.Gray
-                )
-
-                val servicesPreview = device.advertisedServiceUuids
-                    ?.take(3)
-                    ?.map { it.toString().take(8) + "..." } ?: emptyList()
-
-                if (servicesPreview.isNotEmpty()) {
-                    Text(
-                        text = "Services: ${servicesPreview.joinToString(", ")}" +
-                            if ((device.advertisedServiceUuids?.size ?: 0) > 3) " +${(device.advertisedServiceUuids?.size ?: 0) - 3}" else "",
-                        fontSize = 11.sp,
-                        color = CyanAccent
-                    )
-                }
-
-                device.rawAdvertisementHex?.let { adv ->
-                    Text(
-                        text = "ADV HEX: ${adv.take(32)}${if (adv.length > 32) "..." else ""}",
-                        fontSize = 10.sp,
-                        color = Color.Gray,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                    )
-                }
             }
+
             Column(horizontalAlignment = Alignment.End) {
-                Text("${device.rssi} dBm", color = CyanAccent, fontWeight = FontWeight.Bold)
-                Text(device.lastSeenMs.toRelativeSeconds(), fontSize = 10.sp, color = Color.Gray)
+                Icon(
+                    Icons.Default.ArrowForwardIos, 
+                    contentDescription = null, 
+                    modifier = Modifier.size(16.dp),
+                    tint = CyanAccent.copy(alpha = 0.5f)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    device.lastSeenMs.toRelativeSeconds().uppercase(), 
+                    fontSize = 9.sp, 
+                    color = Color.DarkGray,
+                    fontWeight = FontWeight.Bold
+                )
             }
+        }
+    }
+}
+
+@Composable
+fun SignalStrengthBar(rssi: Int) {
+    val level = when {
+        rssi > -60 -> 4
+        rssi > -70 -> 3
+        rssi > -80 -> 2
+        rssi > -90 -> 1
+        else -> 0
+    }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (i in 1..4) {
+            val color = if (i <= level) CyanAccent else Color.DarkGray
+            val height = (i * 4).dp
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(height)
+                    .background(color, RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
+            )
         }
     }
 }

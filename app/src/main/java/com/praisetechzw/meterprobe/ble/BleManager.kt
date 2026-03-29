@@ -24,6 +24,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.*
+import kotlin.collections.emptyList
+import kotlin.collections.map
+import kotlin.takeIf
+import kotlin.collections.mutableMapOf
+import kotlin.collections.toMutableList
 
 @SuppressLint("MissingPermission")
 class BleManager(private val context: Context) {
@@ -103,7 +108,6 @@ class BleManager(private val context: Context) {
                 address = device.address,
                 rssi = result.rssi,
                 lastSeenMs = System.currentTimeMillis(),
-                isTargetDevice = device.name == Constants.TARGET_DEVICE_NAME,
                 isConnectable = result.isConnectable,
                 advertisedServiceUuids = advertisedServiceUuids,
                 rawAdvertisementHex = rawAdvertisementHex
@@ -115,7 +119,7 @@ class BleManager(private val context: Context) {
             } else {
                 currentList.add(bleDevice)
             }
-            _scanResults.value = currentList.sortedByDescending { it.isTargetDevice }.sortedByDescending { it.rssi }
+            _scanResults.value = currentList.sortedByDescending { it.rssi }
 
             scope.launch {
                 _bleEvents.emit(
@@ -406,6 +410,7 @@ class BleManager(private val context: Context) {
                     BleEvent.CharacteristicWrite(
                         serviceUuid = serviceUuid,
                         characteristicUuid = characteristic.uuid,
+                        value = characteristic.value,
                         status = status,
                         writeType = writeType ?: BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                         occurredAt = System.currentTimeMillis()

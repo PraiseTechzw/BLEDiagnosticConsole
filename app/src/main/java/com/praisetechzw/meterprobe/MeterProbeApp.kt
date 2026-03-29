@@ -13,7 +13,8 @@ class MeterProbeApp : Application() {
         BleRepository(
             bleManager = bleManager,
             packetLogDao = appDatabase.packetLogDao(),
-            sessionDao = appDatabase.sessionDao()
+            sessionDao = appDatabase.sessionDao(),
+            favoriteProtocolDao = appDatabase.favoriteProtocolDao()
         )
     }
 

@@ -47,6 +47,7 @@ sealed class BleEvent(open val occurredAt: Long) {
     data class CharacteristicWrite(
         val serviceUuid: UUID?,
         val characteristicUuid: UUID,
+        val value: ByteArray? = null,
         val status: Int,
         val writeType: Int,
         override val occurredAt: Long,

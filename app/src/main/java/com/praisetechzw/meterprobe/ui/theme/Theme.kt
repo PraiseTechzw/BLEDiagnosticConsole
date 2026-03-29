@@ -28,7 +28,7 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 @Composable
-fun MeterProbeTheme(
+fun BleDiagnosticTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = DarkColorScheme

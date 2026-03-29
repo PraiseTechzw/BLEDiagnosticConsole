@@ -19,13 +19,26 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import com.praisetechzw.meterprobe.data.model.SelectedBleDevice
 
+import com.praisetechzw.meterprobe.data.db.*
+
 class BleRepository(
     private val bleManager: BleManager,
     private val packetLogDao: PacketLogDao,
-    private val sessionDao: SessionDao
+    private val sessionDao: SessionDao,
+    private val favoriteProtocolDao: FavoriteProtocolDao
 ) {
+    fun getFavoriteProtocols(): Flow<List<FavoriteProtocolEntity>> = favoriteProtocolDao.getAll()
+
+    suspend fun saveFavoriteProtocol(favorite: FavoriteProtocolEntity) {
+        favoriteProtocolDao.insert(favorite)
+    }
+
+    suspend fun deleteFavoriteProtocol(favorite: FavoriteProtocolEntity) {
+        favoriteProtocolDao.delete(favorite)
+    }
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var currentSessionId: Long? = null
+    private val _currentSessionId = MutableStateFlow<Long?>(null)
+    val currentSessionIdFlow = _currentSessionId.asStateFlow()
     private var currentDeviceIdentifier: String? = null
 
     val scanResults = bleManager.scanResults
@@ -55,18 +68,17 @@ class BleRepository(
     }
 
     private suspend fun handleBleEvent(event: BleEvent) {
-        val sessionId = currentSessionId
-        val deviceIdentifier = currentDeviceIdentifier
+        if (event is BleEvent.ScanResultFound) {
+            // Scanning is not tied to a forensic session by default.
+            // We intentionally avoid persisting every advertisement to Room to prevent DB spam.
+            return
+        }
+
+        val sessionId = _currentSessionId.value ?: return
+        val deviceIdentifier = currentDeviceIdentifier ?: "UNKNOWN"
 
         when (event) {
-            is BleEvent.ScanResultFound -> {
-                // Scanning is not tied to a forensic session by default.
-                // We intentionally avoid persisting every advertisement to Room to prevent DB spam.
-                // If/when we add an "Evidence Recorder: scan capture" mode, we can persist these.
-            }
-
             is BleEvent.ConnectionStateChanged -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -89,10 +101,9 @@ class BleRepository(
 
                 if (event.state is ConnectionState.Disconnected) {
                     // Mark session end when the OS notifies disconnect.
-                    val activeSessionId = currentSessionId ?: return
                     val endedAt = System.currentTimeMillis()
                     val last = sessionDao.getLastSession()
-                    val toUpdate = last?.takeIf { it.id == activeSessionId }
+                    val toUpdate = last?.takeIf { it.id == sessionId }
                     if (toUpdate != null) {
                         sessionDao.update(
                             toUpdate.copy(
@@ -100,13 +111,12 @@ class BleRepository(
                             )
                         )
                     }
-                    currentSessionId = null
+                    _currentSessionId.value = null
                     currentDeviceIdentifier = null
                 }
             }
 
             is BleEvent.ServicesDiscovered -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -120,7 +130,6 @@ class BleRepository(
             }
 
             is BleEvent.MtuChanged -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -135,7 +144,6 @@ class BleRepository(
             }
 
             is BleEvent.CharacteristicRead -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -162,7 +170,6 @@ class BleRepository(
             }
 
             is BleEvent.CharacteristicWrite -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -173,9 +180,9 @@ class BleRepository(
                         serviceUuid = event.serviceUuid?.toString(),
                         characteristicUuid = event.characteristicUuid.toString(),
                         descriptorUuid = null,
-                        payloadHex = null,
-                        payloadSize = null,
-                        payloadAscii = null,
+                        payloadHex = event.value?.toHexString(),
+                        payloadSize = event.value?.size,
+                        payloadAscii = event.value?.toPrintableAscii(),
                         gattStatus = event.status,
                         writeType = event.writeType,
                         mtuAtTime = mtuSize.value,
@@ -187,7 +194,6 @@ class BleRepository(
             }
 
             is BleEvent.CharacteristicChanged -> {
-                if (sessionId == null) return
                 val type = if (event.indication) "RX_INDICATION" else "RX_NOTIFICATION"
                 packetLogDao.insert(
                     PacketLogEntity(
@@ -211,7 +217,6 @@ class BleRepository(
             }
 
             is BleEvent.DescriptorRead -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -234,7 +239,6 @@ class BleRepository(
             }
 
             is BleEvent.DescriptorWrite -> {
-                if (sessionId == null) return
                 val cccdChanged = event.descriptorUuid == Constants.CCCD_UUID
                 val eventType = if (cccdChanged) "CCCD_CHANGED" else "DESCRIPTOR_WRITE"
                 packetLogDao.insert(
@@ -259,7 +263,6 @@ class BleRepository(
             }
 
             is BleEvent.OperationFailed -> {
-                if (sessionId == null) return
                 packetLogDao.insert(
                     PacketLogEntity(
                         sessionId = sessionId,
@@ -280,6 +283,7 @@ class BleRepository(
                     )
                 )
             }
+            else -> {} 
         }
     }
 
@@ -288,7 +292,7 @@ class BleRepository(
 
     suspend fun connect(address: String) {
         // Ensure any previous session is ended (best-effort). We primarily rely on DISCONNECTED callbacks.
-        if (currentSessionId != null) {
+        if (_currentSessionId.value != null) {
             try {
                 bleManager.disconnect()
             } catch (_: Exception) {
@@ -310,7 +314,7 @@ class BleRepository(
             androidVersion = null,
             mtuAtConnect = mtuSize.value,
         )
-        currentSessionId = sessionDao.insert(session)
+        _currentSessionId.value = sessionDao.insert(session)
         currentDeviceIdentifier = address
         bleManager.connect(address)
     }
@@ -360,8 +364,8 @@ class BleRepository(
     }
 
     fun writeCharacteristic(serviceUuid: UUID, charUuid: UUID, data: ByteArray, writeType: Int) {
-        val sessionId = currentSessionId
-        val deviceIdentifier = currentDeviceIdentifier
+        val sessionId = _currentSessionId.value
+        val deviceIdentifier = currentDeviceIdentifier ?: "UNKNOWN"
         val hexData = data.toHexString()
         val asciiPreview = data.toPrintableAscii()
 
@@ -394,8 +398,8 @@ class BleRepository(
     fun writeCharacteristic(charUuid: UUID, hexData: String, writeType: Int) {
         // This path is used by the diagnostic workflow. We must resolve the actual service at runtime.
         val data = hexData.hexToByteArray()
-        val sessionId = currentSessionId
-        val deviceIdentifier = currentDeviceIdentifier
+        val sessionId = _currentSessionId.value
+        val deviceIdentifier = currentDeviceIdentifier ?: "UNKNOWN"
         if (data.isNotEmpty() && sessionId != null) {
             // Runtime-resolve the actual service for evidence correctness.
             val serviceUuid = bleManager.resolveServiceUuidForCharacteristic(charUuid)
@@ -426,5 +430,10 @@ class BleRepository(
     }
 
     fun getLogs(): Flow<List<PacketLogEntity>> = packetLogDao.getAllLogs()
+    fun getLogsForSession(sessionId: Long): Flow<List<PacketLogEntity>> = packetLogDao.getLogsBySession(sessionId)
+    fun getAllSessions(): Flow<List<SessionEntity>> = sessionDao.getAllSessionsFlow()
     suspend fun clearLogs() = packetLogDao.deleteAll()
+    suspend fun clearSessions() = sessionDao.deleteAll()
+    suspend fun deleteLogsForSession(sessionId: Long) = packetLogDao.deleteBySession(sessionId)
+    suspend fun deleteSession(sessionId: Long) = sessionDao.deleteById(sessionId)
 }

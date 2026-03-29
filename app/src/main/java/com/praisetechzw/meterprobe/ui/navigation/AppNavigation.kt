@@ -11,9 +11,8 @@ import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.ui.screen.console.ConsoleScreen
 import com.praisetechzw.meterprobe.ui.screen.device.DeviceScreen
 import com.praisetechzw.meterprobe.ui.screen.gattexplorer.GattExplorerScreen
-import com.praisetechzw.meterprobe.ui.screen.log.LogScreen
-import com.praisetechzw.meterprobe.ui.screen.scan.ScanScreen
-import com.praisetechzw.meterprobe.ui.screen.snapshot.SnapshotScreen
+import com.praisetechzw.meterprobe.ui.screen.settings.SettingsScreen
+// ... existing imports
 
 @Composable
 fun AppNavigation(
@@ -22,16 +21,30 @@ fun AppNavigation(
 ) {
     NavHost(
         navController = navController,
-        startDestination = BottomNavItem.Scan.route
+        startDestination = BottomNavItem.Dashboard.route
     ) {
+        composable(BottomNavItem.Dashboard.route) {
+            DashboardScreen(navController, bleRepository)
+        }
         composable(BottomNavItem.Scan.route) {
             ScanScreen(navController, bleRepository)
+        }
+        composable(BottomNavItem.Lab.route) {
+            ProtocolLabScreen(navController, bleRepository)
         }
         composable(BottomNavItem.Log.route) {
             LogScreen(navController, bleRepository)
         }
-        composable(BottomNavItem.Snapshot.route) {
-            SnapshotScreen(navController, bleRepository)
+        composable(BottomNavItem.Settings.route) {
+            SettingsScreen()
+        }
+
+        composable(
+            route = "timeline/{sessionId}",
+            arguments = listOf(navArgument("sessionId") { type = NavType.LongType })
+        ) { backStackEntry ->
+            val sessionId = backStackEntry.arguments?.getLong("sessionId") ?: 0L
+            TimelineScreen(navController, sessionId, bleRepository)
         }
 
         composable(
@@ -46,8 +59,7 @@ fun AppNavigation(
             GattExplorerScreen(navController, bleRepository)
         }
 
-        composable(
-            route = "console?uuid={uuid}&service={service}",
+        composable("console?uuid={uuid}&service={service}",
             arguments = listOf(
                 navArgument("uuid") { defaultValue = "" },
                 navArgument("service") { defaultValue = "" }
@@ -58,12 +70,8 @@ fun AppNavigation(
             ConsoleScreen(navController, uuid, service, bleRepository)
         }
 
-        composable(
-            route = "diagnostic/{address}",
-            arguments = listOf(navArgument("address") { defaultValue = "none" })
-        ) { backStackEntry ->
-            val address = backStackEntry.arguments?.getString("address") ?: "none"
-            com.praisetechzw.meterprobe.ui.screen.diagnostic.DiagnosticScreen(navController, address, bleRepository)
+        composable("protocollab") {
+            ProtocolLabScreen(navController, bleRepository)
         }
     }
 }
