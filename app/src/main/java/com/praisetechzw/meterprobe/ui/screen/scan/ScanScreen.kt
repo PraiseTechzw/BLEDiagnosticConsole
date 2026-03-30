@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Bluetooth
@@ -73,6 +74,14 @@ fun ScanScreen(
                     Column {
                         Text("Protocol Scanner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
                         Text("Active BLE Forensic Signal Capture", style = MaterialTheme.typography.labelSmall, color = CyanAccent.copy(alpha = 0.6f))
+                    }
+                },
+                navigationIcon = {
+                    val canPop = navController.previousBackStackEntry != null
+                    if (canPop) {
+                        IconButton(onClick = { navController.popBackStack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
                 actions = {

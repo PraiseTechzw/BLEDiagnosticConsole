@@ -6,19 +6,19 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "packet_logs")
 data class PacketLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val sessionId: Long, // Mandatory link to a session
-    val deviceIdentifier: String, // Mandatory MAC or name
+    val sessionId: Long,
+    val deviceAddress: String,
+    val transportType: String, // "BLE" or "CLASSIC"
+    val direction: String, // "TX", "RX", or "INTERNAL"
+    val eventType: String,
     val timestamp: Long,
-    val direction: String, // "TX" (Client to Server), "RX" (Server to Client), or "INTERNAL" (Events/Errors)
-    val eventType: String, // TX_WRITE, RX_READ, RX_NOTIFY, RX_INDICATE, SERVICES_DISCOVERED, MTU_CHANGED, DISCONNECT, etc.
     val serviceUuid: String? = null,
     val characteristicUuid: String? = null,
     val descriptorUuid: String? = null,
-    val payloadHex: String? = "",
+    val classicServiceUuid: String? = null,
+    val payloadHex: String? = null,
+    val payloadTextPreview: String? = null,
     val payloadSize: Int? = 0,
-    val payloadAscii: String? = "",
-    val gattStatus: Int? = null,
-    val writeType: Int? = null,
-    val mtuAtTime: Int? = null,
-    val errorMessage: String? = null,
+    val status: Int? = null, // GATT status or RFCOMM status
+    val errorMessage: String? = null
 )

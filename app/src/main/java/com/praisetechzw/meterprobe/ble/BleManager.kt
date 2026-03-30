@@ -299,14 +299,35 @@ class BleManager(private val context: Context) {
     private fun setNotification(serviceUuid: UUID, charUuid: UUID, enable: Boolean, cccdValue: ByteArray) {
         val mappedServiceUuid = charUuidToServiceUuid[charUuid]
         val characteristic = charUuidToCharacteristic[charUuid]
-        if (characteristic == null) return
-        if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) return
+        if (characteristic == null) {
+            Log.e(TAG, "Characteristic not found for notify/indicate: $charUuid")
+            return
+        }
+        if (mappedServiceUuid != null && mappedServiceUuid != serviceUuid) {
+            Log.e(TAG, "Service mismatch for notify on $charUuid")
+            return
+        }
 
-        bluetoothGatt?.setCharacteristicNotification(characteristic, enable)
+        val success = bluetoothGatt?.setCharacteristicNotification(characteristic, enable) ?: false
+        if (!success) {
+            Log.e(TAG, "setCharacteristicNotification failed locally for $charUuid")
+            scope.launch { _bleEvents.emit(BleEvent.OperationFailed("Local notification enable failed", System.currentTimeMillis())) }
+            return
+        }
+
         val descriptor = characteristic.getDescriptor(Constants.CCCD_UUID)
         if (descriptor != null) {
             descriptor.value = cccdValue
-            bluetoothGatt?.writeDescriptor(descriptor)
+            Log.d(TAG, "Writing CCCD for $charUuid to ${cccdValue.toHexString()}")
+            val writeSuccess = bluetoothGatt?.writeDescriptor(descriptor) ?: false
+            if (!writeSuccess) {
+                Log.e(TAG, "writeDescriptor failed locally for CCCD of $charUuid")
+            }
+        } else {
+            Log.e(TAG, "CCCD descriptor NOT FOUND for characteristic: $charUuid. Device might not support notify/indicate on this char.")
+            scope.launch { 
+                _bleEvents.emit(BleEvent.OperationFailed("CCCD missing for $charUuid", System.currentTimeMillis()))
+            }
         }
     }
 
@@ -376,11 +397,54 @@ class BleManager(private val context: Context) {
                         charUuidToCharacteristic[characteristic.uuid] = characteristic
                     }
                 }
+                
                 _discoveredGattServices.value = discoveredServices
+                
+                // ANALYSIS LAYER: Protocol Suggestions
+                gatt.services.forEach { service ->
+                    analyzeServiceForSuggestions(service)
+                }
             } else {
                 _connectionState.value = ConnectionState.Error("Service discovery failed: $status")
             }
             scope.launch { _bleEvents.emit(BleEvent.ServicesDiscovered(status, System.currentTimeMillis())) }
+        }
+
+        private fun analyzeServiceForSuggestions(service: BluetoothGattService) {
+            val now = System.currentTimeMillis()
+            
+            // Check for Nordic UART (NUS)
+            if (service.uuid == com.praisetechzw.meterprobe.util.GattUtils.UART_SERVICE_UUID) {
+                scope.launch {
+                    _bleEvents.emit(BleEvent.ProtocolSuggestion(
+                        serviceUuid = service.uuid,
+                        suggestionType = BleEvent.SuggestionType.KNOWN_SERVICE_NUS,
+                        confidence = 1.0f,
+                        description = "Nordic UART Service detected. Standard stream logging available.",
+                        occurredAt = now
+                    ))
+                }
+                return
+            }
+
+            // Generic Stream Detection: Writable + Notifiable/Indicatable
+            val hasWrite = service.characteristics.any { com.praisetechzw.meterprobe.util.GattUtils.isAnyWritable(it.properties) }
+            val hasNotify = service.characteristics.any { 
+                com.praisetechzw.meterprobe.util.GattUtils.isNotifiable(it.properties) || 
+                com.praisetechzw.meterprobe.util.GattUtils.isIndicatable(it.properties) 
+            }
+            
+            if (hasWrite && hasNotify) {
+                scope.launch {
+                    _bleEvents.emit(BleEvent.ProtocolSuggestion(
+                        serviceUuid = service.uuid,
+                        suggestionType = BleEvent.SuggestionType.POTENTIAL_STREAM,
+                        confidence = 0.7f,
+                        description = "Detected bi-directional characteristic set. Potential stream transport candidate.",
+                        occurredAt = now
+                    ))
+                }
+            }
         }
 
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {

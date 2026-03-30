@@ -28,7 +28,7 @@ class DeviceViewModel(
         repository.connectionState,
         repository.mtuSize,
         repository.scanResults.map { list -> list.find { it.address == address } }
-    ) { autoRec, connState, mtu, foundDevice ->
+    ) { autoRec: Boolean, connState: com.praisetechzw.meterprobe.data.model.ConnectionState, mtu: Int, foundDevice: com.praisetechzw.meterprobe.data.model.BleDevice? ->
         DeviceUiState(
             device = foundDevice,
             connectionState = connState,
@@ -39,7 +39,7 @@ class DeviceViewModel(
 
     fun connect() {
         viewModelScope.launch {
-            repository.connect(address)
+            repository.connectBle(address)
         }
     }
 

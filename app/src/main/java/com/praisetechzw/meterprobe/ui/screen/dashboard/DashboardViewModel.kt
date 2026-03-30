@@ -26,13 +26,15 @@ class DashboardViewModel(private val repository: BleRepository) : ViewModel() {
                 repository.getAllSessions(),
                 repository.getFavoriteProtocols(),
                 repository.getLogs()
-            ) { sessions, favorites, logs ->
+            ) { sessions: List<com.praisetechzw.meterprobe.data.db.SessionEntity>, 
+                favorites: List<com.praisetechzw.meterprobe.data.db.FavoriteProtocolEntity>, 
+                logs: List<com.praisetechzw.meterprobe.data.db.PacketLogEntity> ->
                 DashboardUiState(
                     sessionCount = sessions.size,
                     favoriteCount = favorites.size,
                     totalLogCount = logs.size,
-                    lastDeviceName = sessions.firstOrNull()?.deviceIdentifier,
-                    lastDeviceAddress = sessions.firstOrNull()?.deviceIdentifier // Simplification
+                    lastDeviceName = sessions.firstOrNull()?.deviceName,
+                    lastDeviceAddress = sessions.firstOrNull()?.macAddress
                 )
             }.collect { newState ->
                 _uiState.value = newState

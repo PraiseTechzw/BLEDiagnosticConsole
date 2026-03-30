@@ -83,4 +83,22 @@ sealed class BleEvent(open val occurredAt: Long) {
         val message: String,
         override val occurredAt: Long,
     ) : BleEvent(occurredAt)
+
+    /**
+     * Emitted when analysis layer detects a potential stream or known protocol.
+     */
+    data class ProtocolSuggestion(
+        val serviceUuid: UUID,
+        val suggestionType: SuggestionType,
+        val confidence: Float,
+        val description: String,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    enum class SuggestionType {
+        POTENTIAL_STREAM,
+        KNOWN_SERVICE_NUS,
+        KNOWN_SERVICE_OTA,
+        FIRMWARE_SPECIFIC_HELPER
+    }
 }

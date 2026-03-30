@@ -112,7 +112,9 @@ class GattExplorerViewModel(private val repository: BleRepository) : ViewModel()
     }
 
     fun read(serviceUuid: UUID, charUuid: UUID) {
-        repository.readCharacteristic(serviceUuid, charUuid)
+        viewModelScope.launch {
+            repository.readCharacteristic(serviceUuid, charUuid)
+        }
     }
 
     fun readDescriptor(serviceUuid: UUID, charUuid: UUID, descriptorUuid: UUID) {

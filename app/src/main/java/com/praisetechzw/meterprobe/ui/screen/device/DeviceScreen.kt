@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.praisetechzw.meterprobe.data.model.ConnectionState
+import com.praisetechzw.meterprobe.ui.navigation.BottomNavItem
+
 import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.ui.theme.CyanAccent
 import com.praisetechzw.meterprobe.ui.theme.DarkBackground
@@ -97,7 +99,7 @@ fun DeviceScreen(
                     icon = Icons.Default.Science,
                     color = CyanAccent,
                     enabled = state.connectionState is ConnectionState.Ready,
-                    onClick = { navController.navigate("protocollab") }
+                    onClick = { navController.navigate(BottomNavItem.Lab.route) }
                 )
                 ModuleTile(
                     modifier = Modifier.weight(1f),

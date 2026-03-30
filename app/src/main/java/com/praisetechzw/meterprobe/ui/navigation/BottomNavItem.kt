@@ -19,6 +19,6 @@ sealed class BottomNavItem(
     object Dashboard : BottomNavItem("dashboard", "Home", Icons.Default.Home)
     object Scan : BottomNavItem("scan", "Scanner", Icons.Default.Radar)
     object Lab : BottomNavItem("lab", "Lab", Icons.Default.Science)
-    object Log : BottomNavItem("log", "Logs", Icons.AutoMirrored.Filled.ReceiptLong)
+    object Log : BottomNavItem("log", "Logs", Icons.Default.ReceiptLong)
     object Settings : BottomNavItem("settings", "Settings", Icons.Default.Settings)
 }

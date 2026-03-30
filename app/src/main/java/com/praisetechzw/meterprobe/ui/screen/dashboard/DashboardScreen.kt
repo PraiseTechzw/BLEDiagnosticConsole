@@ -7,6 +7,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.ui.navigation.BottomNavItem
 import com.praisetechzw.meterprobe.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -189,10 +192,10 @@ fun QuickAccessShelf(navController: NavController) {
         border = BorderStroke(1.dp, OutlineGray.copy(alpha = 0.5f))
     ) {
         Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            QuickAction(Icons.Default.Storage, "LOGS") { navController.navigate("scan") /* Change to Log list later */ }
-            QuickAction(Icons.Default.Terminal, "LAB") { navController.navigate("protocollab") }
-            QuickAction(Icons.Default.Security, "MODES") { }
-            QuickAction(Icons.Default.Settings, "SET") { }
+            QuickAction(Icons.Default.ReceiptLong, "LOGS") { navController.navigate(BottomNavItem.Log.route) }
+            QuickAction(Icons.Default.Science, "LAB") { navController.navigate(BottomNavItem.Lab.route) }
+            QuickAction(Icons.Default.Security, "MODES") { /* Navigation or dialog for security modes */ }
+            QuickAction(Icons.Default.Settings, "SET") { navController.navigate(BottomNavItem.Settings.route) }
         }
     }
 }

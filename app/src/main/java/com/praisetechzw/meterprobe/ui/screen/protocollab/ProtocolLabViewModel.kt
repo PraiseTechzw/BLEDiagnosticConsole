@@ -35,7 +35,8 @@ data class ProtocolLabUiState(
     val isHexValid: Boolean = true,
     val showConfirmation: Boolean = false,
     val commandHistory: List<PacketLogEntity> = emptyList(),
-    val isUartMode: Boolean = false
+    val isUartMode: Boolean = false,
+    val suggestions: List<BleEvent.ProtocolSuggestion> = emptyList()
 )
 
 enum class PayloadType { HEX, ASCII, BYTES }
@@ -48,13 +49,13 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
     init {
         viewModelScope.launch {
             repository.discoveredGattServices.collect { services ->
-                val serviceUuids = services.map { it.uuid.toString() }
-                val charMap = services.associate { s -> 
-                    s.uuid.toString() to s.characteristics.map { it.uuid.toString() } 
+                val serviceUuids: List<String> = services.map { it.uuid.toString() }
+                val charMap = services.associate { s ->
+                    s.uuid.toString() to s.characteristics.map { it.uuid.toString() }
                 }
                 val isUart = serviceUuids.any { it.contains("6e40fc00-b5a3-f393-e0a9-e50e24dcca9e", ignoreCase = true) }
                 _uiState.update { it.copy(
-                    services = serviceUuids, 
+                    services = serviceUuids,
                     characteristics = charMap,
                     isUartMode = isUart
                 ) }
@@ -67,11 +68,15 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
             }
         }
 
-        // Listen for notifications to correlate with the last write
+        // Listen for notifications and suggestions
         viewModelScope.launch {
             repository.bleEvents.collect { event ->
-                if (event is BleEvent.CharacteristicChanged) {
-                    correlateNotification(event)
+                when (event) {
+                    is BleEvent.CharacteristicChanged -> correlateNotification(event)
+                    is BleEvent.ProtocolSuggestion -> {
+                        _uiState.update { it.copy(suggestions = it.suggestions + event) }
+                    }
+                    else -> {}
                 }
             }
         }

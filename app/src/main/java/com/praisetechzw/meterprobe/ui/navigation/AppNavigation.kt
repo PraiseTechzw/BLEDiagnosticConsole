@@ -1,7 +1,6 @@
 package com.praisetechzw.meterprobe.ui.navigation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -17,8 +16,6 @@ import com.praisetechzw.meterprobe.ui.screen.protocollab.ProtocolLabScreen
 import com.praisetechzw.meterprobe.ui.screen.scan.ScanScreen
 import com.praisetechzw.meterprobe.ui.screen.settings.SettingsScreen
 import com.praisetechzw.meterprobe.ui.screen.timeline.TimelineScreen
-
-// ... existing imports
 
 @Composable
 fun AppNavigation(
@@ -42,7 +39,7 @@ fun AppNavigation(
             LogScreen(navController, bleRepository)
         }
         composable(BottomNavItem.Settings.route) {
-            SettingsScreen()
+            SettingsScreen(navController)
         }
 
         composable(
@@ -74,10 +71,6 @@ fun AppNavigation(
             val uuid = backStackEntry.arguments?.getString("uuid") ?: ""
             val service = backStackEntry.arguments?.getString("service") ?: ""
             ConsoleScreen(navController, uuid, service, bleRepository)
-        }
-
-        composable("protocollab") {
-            ProtocolLabScreen(navController, bleRepository)
         }
     }
 }

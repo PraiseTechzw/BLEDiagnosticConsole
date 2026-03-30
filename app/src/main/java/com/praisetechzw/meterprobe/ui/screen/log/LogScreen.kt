@@ -73,6 +73,14 @@ fun LogScreen(
                         Text("${state.sessions.size} capture sessions", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                     }
                 },
+                navigationIcon = {
+                    val canPop = navController.previousBackStackEntry != null
+                    if (canPop) {
+                        IconButton(onClick = { navController.popBackStack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = { showDeleteConfirm = true }) {
                         Box(
@@ -256,7 +264,7 @@ fun LogItem(log: PacketLogEntity) {
             fontSize = 14.sp
         )
         Text(
-            log.payloadAscii ?: "",
+            log.payloadTextPreview ?: "",
             color = Color.DarkGray,
             fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
             fontSize = 12.sp
