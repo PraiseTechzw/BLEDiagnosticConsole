@@ -307,6 +307,7 @@ class BleRepository(
             macAddress = address,
             connectedAt = now,
             mtuAtConnect = mtuSize.value,
+            deviceIdentifier = address,
         )
         _currentSessionId.value = sessionDao.insert(session)
         currentDeviceIdentifier = address

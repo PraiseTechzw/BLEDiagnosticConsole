@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PacketLogEntity::class, SessionEntity::class, FavoriteProtocolEntity::class], version = 5, exportSchema = false)
+@Database(entities = [PacketLogEntity::class, SessionEntity::class, FavoriteProtocolEntity::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun packetLogDao(): PacketLogDao
     abstract fun sessionDao(): SessionDao

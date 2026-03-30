@@ -4,22 +4,29 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,6 +35,11 @@ import androidx.navigation.NavController
 import com.praisetechzw.meterprobe.data.model.BleDevice
 import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.ui.theme.CyanAccent
+import com.praisetechzw.meterprobe.ui.theme.DarkBackground
+import com.praisetechzw.meterprobe.ui.theme.DarkSurface
+import com.praisetechzw.meterprobe.ui.theme.OutlineGray
+import com.praisetechzw.meterprobe.ui.theme.RxBlue
+import com.praisetechzw.meterprobe.ui.theme.TxGreen
 import com.praisetechzw.meterprobe.util.TimestampUtils.toRelativeSeconds
 
 @OptIn(ExperimentalMaterial3Api::class)

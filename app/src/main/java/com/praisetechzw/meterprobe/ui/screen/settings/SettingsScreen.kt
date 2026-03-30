@@ -30,7 +30,12 @@ fun SettingsScreen() {
             modifier = Modifier.padding(padding).fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(Icons.Default.Settings, contentDescription = null, size = 64.dp, tint = Color.DarkGray)
+            Icon(
+                Icons.Default.Settings,
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = Color.DarkGray
+            )
             Spacer(modifier = Modifier.height(16.dp))
             Text("Engine Configuration", fontWeight = FontWeight.Bold, color = Color.White)
             Text("v2.5 Stable Build", fontSize = 12.sp, color = CyanAccent)

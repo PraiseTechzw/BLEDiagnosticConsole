@@ -289,306 +289,263 @@ fun ProtocolLabScreen(
             }
         }
     }
+}
 
-    @Composable
-    fun LabInteractionItem(interaction: LabInteraction, onReplay: () -> Unit) {
-        Column {
+@Composable
+fun LabInteractionItem(interaction: LabInteraction, onReplay: () -> Unit) {
+    Column {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(end = 40.dp),
+            colors = CardDefaults.cardColors(containerColor = SurfaceVariant.copy(alpha = 0.3f)),
+            shape = RoundedCornerShape(
+                topStart = 4.dp,
+                topEnd = 16.dp,
+                bottomEnd = 16.dp,
+                bottomStart = 16.dp
+            ),
+            border = BorderStroke(1.dp, TxGreen.copy(alpha = 0.1f))
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Upload,
+                        contentDescription = null,
+                        tint = TxGreen,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "WRITE COMMAND",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = TxGreen
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(onClick = onReplay, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Replay",
+                            tint = Color.Gray,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                Text(
+                    interaction.write.characteristicUuid?.take(8) ?: "--",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+                Text(
+                    interaction.write.payloadHex ?: "",
+                    color = Color.White,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp
+                )
+            }
+        }
+
+        interaction.responses.forEach { response ->
+            Spacer(modifier = Modifier.height(8.dp))
             Card(
-                modifier = Modifier.fillMaxWidth().padding(end = 40.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceVariant.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
+                colors = CardDefaults.cardColors(containerColor = RxBlue.copy(alpha = 0.05f)),
                 shape = RoundedCornerShape(
-                    topStart = 4.dp,
-                    topEnd = 16.dp,
+                    topStart = 16.dp,
+                    topEnd = 4.dp,
                     bottomEnd = 16.dp,
                     bottomStart = 16.dp
                 ),
-                border = BorderStroke(1.dp, TxGreen.copy(alpha = 0.1f))
+                border = BorderStroke(1.dp, RxBlue.copy(alpha = 0.1f))
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Default.Upload,
+                            Icons.Default.Download,
                             contentDescription = null,
-                            tint = TxGreen,
+                            tint = RxBlue,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            "WRITE COMMAND",
+                            "GATT NOTIFICATION",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
-                            color = TxGreen
+                            color = RxBlue
                         )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = onReplay, modifier = Modifier.size(24.dp)) {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = "Replay",
-                                tint = Color.Gray,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        interaction.write.characteristicUuid?.take(8) ?: "--",
-                        fontSize = 11.sp,
-                        color = Color.Gray,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                    Text(
-                        interaction.write.payloadHex ?: "",
-                        color = Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            interaction.responses.forEach { response ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
-                    colors = CardDefaults.cardColors(containerColor = RxBlue.copy(alpha = 0.05f)),
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 4.dp,
-                        bottomEnd = 16.dp,
-                        bottomStart = 16.dp
-                    ),
-                    border = BorderStroke(1.dp, RxBlue.copy(alpha = 0.1f))
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Download,
-                                contentDescription = null,
-                                tint = RxBlue,
-                                modifier = Modifier.size(12.dp)
-                            )
+                        if (interaction.isPending) {
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                "GATT NOTIFICATION",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                color = RxBlue
+                            LinearProgressIndicator(
+                                modifier = Modifier.width(20.dp).height(2.dp), color = RxBlue
                             )
-                            if (interaction.isPending) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                LinearProgressIndicator(
-                                    modifier = Modifier.width(20.dp).height(2.dp), color = RxBlue
-                                )
-                            }
                         }
-                        Text(
-                            response.payloadHex ?: "",
-                            color = CyanAccent,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
                     }
+                    Text(
+                        response.payloadHex ?: "",
+                        color = CyanAccent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
         }
     }
+}
 
-    @Composable
-    fun ControlPanel(
-        state: ProtocolLabUiState,
-        onServiceSelect: (String?) -> Unit,
-        onCharSelect: (String?) -> Unit,
-        onPayloadChange: (String) -> Unit,
-        onPayloadTypeSelect: (PayloadType) -> Unit,
-        onWriteTypeSelect: (Int) -> Unit,
-        onSend: () -> Unit,
-        onFavorite: () -> Unit,
-        onLoadFavorite: (FavoriteProtocolEntity) -> Unit
+@Composable
+fun ControlPanel(
+    state: ProtocolLabUiState,
+    onServiceSelect: (String?) -> Unit,
+    onCharSelect: (String?) -> Unit,
+    onPayloadChange: (String) -> Unit,
+    onPayloadTypeSelect: (PayloadType) -> Unit,
+    onWriteTypeSelect: (Int) -> Unit,
+    onSend: () -> Unit,
+    onFavorite: () -> Unit,
+    onLoadFavorite: (FavoriteProtocolEntity) -> Unit
+) {
+    Surface(
+        color = DarkSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        tonalElevation = 8.dp
     ) {
-        Surface(
-            color = DarkSurface,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            tonalElevation = 8.dp
-        ) {
-            Column(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    state.favorites.forEach { fav ->
-                        AssistChip(
-                            onClick = { onLoadFavorite(fav) },
-                            label = { Text(fav.name, fontSize = 10.sp) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Star,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            },
-                            colors = AssistChipDefaults.assistChipColors(
-                                labelColor = CyanAccent,
-                                leadingIconContentColor = CyanAccent
-                            )
-                        )
-                    }
-                    if (state.selectedCharacteristic != null) {
-                        AssistChip(
-                            onClick = onFavorite,
-                            label = { Text("SAVE", fontSize = 10.sp) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        DynamicSelector(
-                            label = "Service",
-                            options = state.services,
-                            selected = state.selectedService,
-                            onSelect = onServiceSelect
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1f)) {
-                        DynamicSelector(
-                            label = "Characteristic",
-                            options = state.characteristics[state.selectedService] ?: emptyList(),
-                            selected = state.selectedCharacteristic,
-                            onSelect = onCharSelect
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = state.payloadInput,
-                    onValueChange = onPayloadChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Enter payload...", color = Color.DarkGray) },
-                    label = { Text("COMMAND PAYLOAD") },
-                    isError = !state.isHexValid,
-                    trailingIcon = {
-                        IconButton(
-                            onClick = onSend,
-                            enabled = state.selectedCharacteristic != null && state.isHexValid
-                        ) {
-                            Icon(
-                                Icons.Default.Send,
-                                contentDescription = null,
-                                tint = if (state.isHexValid) CyanAccent else Color.Gray
-                            )
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CyanAccent,
-                        unfocusedTextColor = Color.White,
-                        focusedTextColor = Color.White
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "MODE: ",
-                        fontSize = 10.sp,
-                        color = Color.Gray,
-                        fontWeight = FontWeight.Bold
-                    )
-                    PayloadType.entries.forEach { type ->
-                        TextButton(
-                            onClick = { onPayloadTypeSelect(type) },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text(
-                                type.name,
-                                fontSize = 11.sp,
-                                color = if (state.payloadType == type) CyanAccent else Color.Gray,
-                                fontWeight = if (state.payloadType == type) FontWeight.Black else FontWeight.Normal
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        "RESPONSE: ",
-                        fontSize = 10.sp,
-                        color = Color.Gray,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Switch(
-                        checked = state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        onCheckedChange = {
-                            onWriteTypeSelect(if (it) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+        Column(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.favorites.forEach { fav ->
+                    AssistChip(
+                        onClick = { onLoadFavorite(fav) },
+                        label = { Text(fav.name, fontSize = 10.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(12.dp))
                         },
-                        modifier = Modifier.scale(0.7f)
+                        colors = AssistChipDefaults.assistChipColors(labelColor = CyanAccent, leadingIconContentColor = CyanAccent)
+                    )
+                }
+                if (state.selectedCharacteristic != null) {
+                    AssistChip(
+                        onClick = onFavorite,
+                        label = { Text("SAVE", fontSize = 10.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(12.dp))
+                        }
                     )
                 }
             }
-        }
-    }
 
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    fun DynamicSelector(
-        label: String,
-        options: List<String>,
-        selected: String?,
-        onSelect: (String) -> Unit
-    ) {
-        var expanded by remember { mutableStateOf(false) }
+            Spacer(modifier = Modifier.height(8.dp))
 
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = !expanded }
-        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    DynamicSelector(
+                        label = "Service",
+                        options = state.services,
+                        selected = state.selectedService,
+                        onSelect = onServiceSelect
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    DynamicSelector(
+                        label = "Characteristic",
+                        options = state.characteristics[state.selectedService] ?: emptyList(),
+                        selected = state.selectedCharacteristic,
+                        onSelect = onCharSelect
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             OutlinedTextField(
-                value = selected?.take(8) ?: "SELECT",
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(label, fontSize = 9.sp) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier.menuAnchor(),
+                value = state.payloadInput,
+                onValueChange = onPayloadChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Enter payload...", color = Color.DarkGray) },
+                label = { Text("COMMAND PAYLOAD") },
+                isError = !state.isHexValid,
+                trailingIcon = {
+                    IconButton(onClick = onSend, enabled = state.selectedCharacteristic != null && state.isHexValid) {
+                        Icon(Icons.Default.Send, contentDescription = null, tint = if (state.isHexValid) CyanAccent else Color.Gray)
+                    }
+                },
                 colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedTextColor = Color.Gray,
-                    focusedTextColor = Color.White,
                     focusedBorderColor = CyanAccent,
-                    unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f)
-                ),
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
+                    unfocusedTextColor = Color.White,
+                    focusedTextColor = Color.White
                 )
             )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.background(DarkSurface)
-            ) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                option,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        },
-                        onClick = { onSelect(option); expanded = false }
-                    )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("MODE: ", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                PayloadType.entries.forEach { type ->
+                    TextButton(onClick = { onPayloadTypeSelect(type) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(
+                            type.name,
+                            fontSize = 11.sp,
+                            color = if (state.payloadType == type) CyanAccent else Color.Gray,
+                            fontWeight = if (state.payloadType == type) FontWeight.Black else FontWeight.Normal
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.weight(1f))
+                Text("RESPONSE: ", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                Switch(
+                    checked = state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                    onCheckedChange = {
+                        onWriteTypeSelect(if (it) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                    },
+                    modifier = Modifier.scale(0.7f)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DynamicSelector(
+    label: String,
+    options: List<String>,
+    selected: String?,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded }
+    ) {
+        OutlinedTextField(
+            value = selected?.take(8) ?: "SELECT",
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label, fontSize = 9.sp) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier.menuAnchor(),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedTextColor = Color.Gray,
+                focusedTextColor = Color.White,
+                focusedBorderColor = CyanAccent,
+                unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f)
+            ),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(DarkSurface)
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option, fontSize = 12.sp, fontFamily = FontFamily.Monospace) },
+                    onClick = { onSelect(option); expanded = false }
+                )
             }
         }
     }
