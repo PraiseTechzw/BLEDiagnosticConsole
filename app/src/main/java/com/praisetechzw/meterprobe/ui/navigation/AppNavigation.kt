@@ -9,9 +9,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.ui.screen.console.ConsoleScreen
+import com.praisetechzw.meterprobe.ui.screen.dashboard.DashboardScreen
 import com.praisetechzw.meterprobe.ui.screen.device.DeviceScreen
 import com.praisetechzw.meterprobe.ui.screen.gattexplorer.GattExplorerScreen
+import com.praisetechzw.meterprobe.ui.screen.log.LogScreen
+import com.praisetechzw.meterprobe.ui.screen.protocollab.ProtocolLabScreen
+import com.praisetechzw.meterprobe.ui.screen.scan.ScanScreen
 import com.praisetechzw.meterprobe.ui.screen.settings.SettingsScreen
+import com.praisetechzw.meterprobe.ui.screen.timeline.TimelineScreen
+
 // ... existing imports
 
 @Composable

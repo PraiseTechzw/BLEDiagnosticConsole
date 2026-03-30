@@ -16,4 +16,5 @@ data class SessionEntity(
     val appVersion: String? = null,
     val androidVersion: String? = null,
     val mtuAtConnect: Int? = null,
+    val deviceIdentifier: String?,
 )

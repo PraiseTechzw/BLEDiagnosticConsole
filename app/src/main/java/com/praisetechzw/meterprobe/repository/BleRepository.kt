@@ -306,12 +306,6 @@ class BleRepository(
             deviceName = selected?.name,
             macAddress = address,
             connectedAt = now,
-            disconnectedAt = null,
-            sessionName = null,
-            tags = null,
-            noteText = "",
-            appVersion = null,
-            androidVersion = null,
             mtuAtConnect = mtuSize.value,
         )
         _currentSessionId.value = sessionDao.insert(session)
