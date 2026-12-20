@@ -1,9 +1,15 @@
 package com.praisetechzw.meterprobe.ui.screen.scan
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,33 +20,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material.icons.filled.ArrowForwardIos
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BluetoothSearching
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.praisetechzw.meterprobe.data.model.BleDevice
+import com.praisetechzw.meterprobe.data.model.ClassicDeviceInfo
+import com.praisetechzw.meterprobe.data.model.SelectedBleDevice
 import com.praisetechzw.meterprobe.repository.BleRepository
-import com.praisetechzw.meterprobe.ui.theme.CyanAccent
-import com.praisetechzw.meterprobe.ui.theme.DarkBackground
-import com.praisetechzw.meterprobe.ui.theme.DarkSurface
-import com.praisetechzw.meterprobe.ui.theme.OutlineGray
-import com.praisetechzw.meterprobe.ui.theme.RxBlue
-import com.praisetechzw.meterprobe.ui.theme.TxGreen
+import com.praisetechzw.meterprobe.ui.components.*
+import com.praisetechzw.meterprobe.ui.theme.*
+import com.praisetechzw.meterprobe.util.GattUtils
 import com.praisetechzw.meterprobe.util.TimestampUtils.toRelativeSeconds
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,153 +50,351 @@ fun ScanScreen(
     viewModel: ScanViewModel = viewModel(factory = ScanViewModel.Factory(bleRepository))
 ) {
     val state by viewModel.uiState.collectAsState()
-    var nameFilter by remember { mutableStateOf("") }
-    var serviceUuidFilter by remember { mutableStateOf("") }
-    
+    val context = LocalContext.current
+
+    var query by remember { mutableStateOf("") }
+    var uuidFilter by remember { mutableStateOf("") }
+    var connectableOnly by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
+    var minRssi by remember { mutableFloatStateOf(-105f) }
+    var permissionDenied by remember { mutableStateOf(false) }
+
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    fun hasPermissions(): Boolean = requiredPermissions.all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val granted = permissions.entries.all { it.value }
-        if (granted) viewModel.toggleScan()
+    ) { result ->
+        val granted = result.values.all { it }
+        permissionDenied = !granted
+        if (granted) {
+            if (state.activeTab == ScanTab.BLE) viewModel.toggleBleScan()
+            else viewModel.toggleClassicDiscovery()
+        }
     }
 
-    val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-    } else {
-        listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    val triggerScanAction = {
+        if (hasPermissions()) {
+            permissionDenied = false
+            if (state.activeTab == ScanTab.BLE) viewModel.toggleBleScan()
+            else viewModel.toggleClassicDiscovery()
+        } else {
+            permissionLauncher.launch(requiredPermissions)
+        }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Protocol Scanner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                        Text("Active BLE Forensic Signal Capture", style = MaterialTheme.typography.labelSmall, color = CyanAccent.copy(alpha = 0.6f))
-                    }
-                },
-                navigationIcon = {
-                    val canPop = navController.previousBackStackEntry != null
-                    if (canPop) {
-                        IconButton(onClick = { navController.popBackStack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { permissionLauncher.launch(permissions.toTypedArray()) },
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (state.isScanning) CyanAccent.copy(alpha = 0.1f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (state.isScanning) CyanAccent else OutlineGray)
-                        ) {
-                            Icon(
-                                if (state.isScanning) Icons.Default.BluetoothSearching else Icons.Default.Bluetooth,
-                                contentDescription = "Scan",
-                                tint = if (state.isScanning) CyanAccent else Color.Gray,
-                                modifier = Modifier.padding(8.dp)
+    LaunchedEffect(Unit) {
+        if (hasPermissions()) viewModel.refreshBondedDevices()
+    }
+
+    ProbeBackground {
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent
+                    ),
+                    title = {
+                        Column {
+                            Text("Radio Scanner", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                            Text(
+                                text = if (state.activeTab == ScanTab.BLE) {
+                                    if (state.isScanning) "BLE Active • ${state.devices.size} discovered" else "BLE Low Energy Probe"
+                                } else {
+                                    if (state.classicDiscovering) "Classic Discovery Active..." else "Classic BT / RFCOMM SPP"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.isScanning || state.classicDiscovering) CyanAccent else TextMuted
                             )
                         }
+                    },
+                    navigationIcon = {
+                        if (navController.previousBackStackEntry != null) {
+                            NeuIconButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                onClick = { navController.popBackStack() }
+                            )
+                        }
+                    },
+                    actions = {
+                        if (state.activeTab == ScanTab.BLE) {
+                            NeuIconButton(
+                                icon = Icons.Default.Tune,
+                                contentDescription = "Toggle Filters",
+                                activeColor = if (showFilters || connectableOnly || uuidFilter.isNotBlank()) CyanAccent else null,
+                                onClick = { showFilters = !showFilters }
+                            )
+                            NeuIconButton(
+                                icon = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear Results",
+                                onClick = { viewModel.clearResults() }
+                            )
+                        }
+                        val active = if (state.activeTab == ScanTab.BLE) state.isScanning else state.classicDiscovering
+                        NeuIconButton(
+                            icon = if (active) Icons.Default.Stop else Icons.Default.BluetoothSearching,
+                            contentDescription = if (active) "Stop Scan" else "Start Scan",
+                            activeColor = if (active) ErrorRed else CyanAccent,
+                            onClick = triggerScanAction
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkBackground)
-            )
-        },
-        containerColor = DarkBackground
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            
-            // Search / Filter Header
-            Surface(
-                color = DarkSurface,
-                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                tonalElevation = 4.dp
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    OutlinedTextField(
-                        value = nameFilter,
-                        onValueChange = { nameFilter = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Filter by Name, Address or Alias...", color = Color.DarkGray) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
-                        label = { Text("FILTER DEVICES") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanAccent,
-                            unfocusedBorderColor = OutlineGray,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    OutlinedTextField(
-                        value = serviceUuidFilter,
-                        onValueChange = { serviceUuidFilter = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Service UUID (e.g. 180A)...", color = Color.DarkGray) },
-                        leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null, tint = CyanAccent) },
-                        label = { Text("ADVERTISED SERVICES") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanAccent,
-                            unfocusedBorderColor = OutlineGray,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
+                )
             }
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                NeuSegmentedControl(
+                    options = listOf(ScanTab.BLE to "BLE LE", ScanTab.CLASSIC to "Classic / Paired"),
+                    selected = state.activeTab,
+                    onSelect = { viewModel.selectTab(it) }
+                )
 
-            if (state.devices.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(48.dp),
-                            color = if (state.isScanning) CyanAccent else Color.Transparent,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Text(
-                            if (state.isScanning) "SCANNING FREQUENCIES..." else "INACTIVE\nSTART SCAN TO DISCOVER DEVICES",
-                            color = Color.DarkGray,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = androidx.compose.ui.text.TextStyle(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        )
+                // Adapter Disabled Banner
+                if (!state.isBluetoothEnabled) {
+                    NeuCard(
+                        accentGlow = ErrorRed,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.BluetoothDisabled, contentDescription = null, tint = ErrorRed)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Bluetooth is Off", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text("Enable the radio to scan nearby hardware.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                            }
+                            TextButton(onClick = {
+                                try {
+                                    context.startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                } catch (_: Exception) {}
+                            }) {
+                                Text("ENABLE", color = CyanAccent, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
-            } else {
-                val filtered = state.devices.filter { device ->
-                    val matchesName = if (nameFilter.isBlank()) true else
-                        device.name.contains(nameFilter, ignoreCase = true) || device.address.contains(nameFilter, ignoreCase = true)
 
-                    val matchesService = if (serviceUuidFilter.isBlank()) true else {
-                        device.advertisedServiceUuids?.any { it.toString().contains(serviceUuidFilter, ignoreCase = true) } == true
+                // Permission Rationale Banner
+                if (permissionDenied) {
+                    NeuCard(
+                        accentGlow = AmberWarn,
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = AmberWarn)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Permission Required", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text("Grant Nearby Devices access to discover hardware.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                            }
+                            TextButton(onClick = { permissionLauncher.launch(requiredPermissions) }) {
+                                Text("GRANT", color = AmberWarn, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
-                    matchesName && matchesService
                 }
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filtered) { device ->
-                        DeviceItem(device) {
-                            bleRepository.setSelectedDevice(
-                                com.praisetechzw.meterprobe.data.model.SelectedBleDevice(
-                                    device.name,
-                                    device.address
+                // Search bar + collapsible hardware filters
+                if (state.activeTab == ScanTab.BLE) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search name, MAC address...", color = TextMuted) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = TextMuted)
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = InsetWell,
+                            unfocusedContainerColor = InsetWell,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = OutlineGray,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    AnimatedVisibility(visible = showFilters) {
+                        NeuCard(contentPadding = PaddingValues(14.dp)) {
+                            OutlinedTextField(
+                                value = uuidFilter,
+                                onValueChange = { uuidFilter = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Service UUID Filter") },
+                                placeholder = { Text("e.g. 180F, 6E40", color = TextMuted) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = InsetWell,
+                                    unfocusedContainerColor = InsetWell,
+                                    focusedBorderColor = CyanAccent,
+                                    unfocusedBorderColor = OutlineGray
                                 )
                             )
-                            navController.navigate("device/${device.address}")
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = connectableOnly,
+                                    onClick = { connectableOnly = !connectableOnly },
+                                    label = { Text("Connectable Only") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (connectableOnly) Icons.Default.Check else Icons.Default.Link,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = TxGreen.copy(alpha = 0.16f),
+                                        selectedLabelColor = TxGreen,
+                                        selectedLeadingIconColor = TxGreen
+                                    )
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text(
+                                    "Min ${minRssi.toInt()} dBm",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanAccent
+                                )
+                            }
+                            Slider(
+                                value = minRssi,
+                                onValueChange = { minRssi = it },
+                                valueRange = -105f..-35f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = CyanAccent,
+                                    activeTrackColor = CyanAccent,
+                                    inactiveTrackColor = OutlineGray
+                                )
+                            )
+                        }
+                    }
+
+                    if (state.isScanning) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = CyanAccent,
+                            trackColor = SurfaceVariant
+                        )
+                    }
+
+                    val filtered = remember(state.devices, query, uuidFilter, connectableOnly, minRssi) {
+                        state.devices.filter { d ->
+                            val matchQuery = query.isBlank() ||
+                                d.name.contains(query, ignoreCase = true) ||
+                                d.address.contains(query, ignoreCase = true)
+                            val matchUuid = uuidFilter.isBlank() ||
+                                d.advertisedServiceUuids?.any { it.toString().contains(uuidFilter, ignoreCase = true) } == true
+                            val matchConn = !connectableOnly || d.isConnectable
+                            val matchRssi = d.rssi >= minRssi.toInt()
+                            matchQuery && matchUuid && matchConn && matchRssi
+                        }
+                    }
+
+                    if (filtered.isEmpty()) {
+                        EmptyStatePanel(
+                            icon = if (state.isScanning) Icons.Default.BluetoothSearching else Icons.Default.Radar,
+                            title = if (state.isScanning) "Listening for BLE packets..." else "No devices yet",
+                            subtitle = if (state.isScanning) "Hold nearby Bluetooth hardware close or adjust filters."
+                            else "Tap Scan to discover nearby BLE peripherals and smart meters.",
+                            actionLabel = if (state.isScanning) "STOP SCAN" else "START BLE SCAN",
+                            onAction = triggerScanAction,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(filtered, key = { it.address }) { device ->
+                                BleDeviceCard(
+                                    device = device,
+                                    onConnect = {
+                                        bleRepository.setSelectedDevice(SelectedBleDevice(device.name, device.address))
+                                        navController.navigate("device/${Uri.encode(device.address)}")
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Classic Bluetooth / Bonded Devices Tab
+                    if (state.classicDiscovering) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = VioletAccent,
+                            trackColor = SurfaceVariant
+                        )
+                    }
+
+                    if (state.bondedDevices.isEmpty() && state.discoveredClassicDevices.isEmpty()) {
+                        EmptyStatePanel(
+                            icon = Icons.Default.SettingsBluetooth,
+                            title = "No Classic devices found",
+                            subtitle = "Pair a Classic SPP device in Android Settings or run discovery to inspect nearby radios.",
+                            actionLabel = if (state.classicDiscovering) "STOP DISCOVERY" else "DISCOVER CLASSIC",
+                            onAction = triggerScanAction,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            if (state.bondedDevices.isNotEmpty()) {
+                                item {
+                                    SectionHeader(
+                                        title = "Paired / Bonded Devices",
+                                        icon = Icons.Default.Link,
+                                        trailing = "${state.bondedDevices.size}"
+                                    )
+                                }
+                                items(state.bondedDevices, key = { "b_${it.address}" }) { device ->
+                                    ClassicDeviceCard(device) {
+                                        bleRepository.setSelectedDevice(SelectedBleDevice(device.name, device.address))
+                                        navController.navigate("classic/${Uri.encode(device.address)}")
+                                    }
+                                }
+                            }
+                            if (state.discoveredClassicDevices.isNotEmpty()) {
+                                item {
+                                    SectionHeader(
+                                        title = "Discovered Nearby",
+                                        icon = Icons.Default.BluetoothSearching,
+                                        trailing = "${state.discoveredClassicDevices.size}"
+                                    )
+                                }
+                                items(state.discoveredClassicDevices, key = { "d_${it.address}" }) { device ->
+                                    ClassicDeviceCard(device) {
+                                        bleRepository.setSelectedDevice(SelectedBleDevice(device.name, device.address))
+                                        navController.navigate("classic/${Uri.encode(device.address)}")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -207,118 +404,154 @@ fun ScanScreen(
 }
 
 @Composable
-fun DeviceItem(device: BleDevice, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() },
-        colors = CardDefaults.cardColors(containerColor = DarkSurface),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, OutlineGray.copy(alpha = 0.5f))
+private fun BleDeviceCard(device: BleDevice, onConnect: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val isMeter = device.name.startsWith("IHM", ignoreCase = true)
+
+    NeuCard(
+        accentGlow = when {
+            isMeter -> TxGreen
+            device.bondState == BluetoothDevice.BOND_BONDED -> RxBlue
+            else -> null
+        },
+        onClick = onConnect,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // Signal Strength Visualization
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = 12.dp)) {
-                SignalStrengthBar(rssi = device.rssi)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "${device.rssi}", 
-                    color = CyanAccent, 
-                    fontWeight = FontWeight.Bold, 
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SignalStrengthMeter(
+                rssi = device.rssi,
+                modifier = Modifier.width(42.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    device.name.ifBlank { "UNNAMED_DEVICE" }, 
-                    fontWeight = FontWeight.Black, 
-                    fontSize = 16.sp,
-                    color = if (device.name.isEmpty()) Color.Gray else Color.White
-                )
-                Text(
-                    device.address, 
-                    fontSize = 11.sp, 
-                    color = Color.Gray, 
-                    fontFamily = FontFamily.Monospace
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (device.isConnectable) {
-                        Surface(
-                            shape = CircleShape,
-                            color = TxGreen.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, TxGreen.copy(alpha = 0.3f))
-                        ) {
-                            Text(
-                                "CONNECTABLE", 
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                fontSize = 8.sp, 
-                                fontWeight = FontWeight.Black,
-                                color = TxGreen
-                            )
-                        }
+                    Text(
+                        text = device.name.ifBlank { "Unnamed Device" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isMeter) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        StatusPill(text = "METER", color = TxGreen)
                     }
-                    
-                    val serviceCount = device.advertisedServiceUuids?.size ?: 0
-                    if (serviceCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = RxBlue.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, RxBlue.copy(alpha = 0.3f))
-                        ) {
-                            Text(
-                                "$serviceCount SERVICES", 
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                fontSize = 8.sp, 
-                                fontWeight = FontWeight.Black,
-                                color = RxBlue
-                            )
-                        }
+                }
+                Text(
+                    text = device.address,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (device.isConnectable) {
+                        StatusPill(text = "CONNECT", color = TxGreen)
+                    }
+                    if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                        StatusPill(text = "BONDED", color = RxBlue)
+                    }
+                    val mfr = GattUtils.manufacturerName(device.manufacturerId)
+                    if (mfr != null) {
+                        StatusPill(text = mfr, color = AmberWarn)
+                    } else if (!device.advertisedServiceUuids.isNullOrEmpty()) {
+                        StatusPill(text = "${device.advertisedServiceUuids.size} SVC", color = CyanAccent)
                     }
                 }
             }
 
             Column(horizontalAlignment = Alignment.End) {
-                Icon(
-                    Icons.Default.ArrowForwardIos, 
-                    contentDescription = null, 
-                    modifier = Modifier.size(16.dp),
-                    tint = CyanAccent.copy(alpha = 0.5f)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        if (expanded) Icons.Default.ExpandLess else Icons.Default.Info,
+                        contentDescription = "Inspect Advertisement",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
-                    device.lastSeenMs.toRelativeSeconds().uppercase(), 
-                    fontSize = 9.sp, 
-                    color = Color.DarkGray,
-                    fontWeight = FontWeight.Bold
+                    text = device.lastSeenMs.toRelativeSeconds(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    fontSize = 9.sp
                 )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                HorizontalDivider(color = SubtleDivider)
+                Spacer(modifier = Modifier.height(10.dp))
+                NeuInsetWell(cornerRadius = 12.dp, contentPadding = PaddingValues(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (device.txPowerLevel != null) {
+                            Text("TX Power: ${device.txPowerLevel} dBm", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                        }
+                        if (device.primaryPhy != null) {
+                            val phyName = when (device.primaryPhy) { 1 -> "LE 1M"; 3 -> "LE Coded"; else -> "PHY ${device.primaryPhy}" }
+                            Text("Advertising PHY: $phyName", style = MaterialTheme.typography.labelSmall, color = TextGray)
+                        }
+                        if (!device.advertisedServiceUuids.isNullOrEmpty()) {
+                            Text(
+                                "UUIDs: ${device.advertisedServiceUuids.joinToString { GattUtils.shortUuid(it) }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RxBlue
+                            )
+                        }
+                        if (!device.manufacturerDataHex.isNullOrEmpty()) {
+                            Text("Mfr Data: ${device.manufacturerDataHex}", style = MaterialTheme.typography.labelSmall, color = AmberWarn)
+                        }
+                        if (!device.rawAdvertisementHex.isNullOrEmpty()) {
+                            Text(
+                                "RAW ADV: ${device.rawAdvertisementHex.take(72)}${if (device.rawAdvertisementHex.length > 72) "..." else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun SignalStrengthBar(rssi: Int) {
-    val level = when {
-        rssi > -60 -> 4
-        rssi > -70 -> 3
-        rssi > -80 -> 2
-        rssi > -90 -> 1
-        else -> 0
-    }
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (i in 1..4) {
-            val color = if (i <= level) CyanAccent else Color.DarkGray
-            val height = (i * 4).dp
+private fun ClassicDeviceCard(device: ClassicDeviceInfo, onClick: () -> Unit) {
+    NeuCard(
+        accentGlow = if (device.isBonded) VioletAccent else null,
+        onClick = onClick,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(height)
-                    .background(color, RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp))
-            )
+                    .size(44.dp)
+                    .background(VioletAccent.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.SettingsBluetooth, contentDescription = null, tint = VioletAccent)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = device.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(device.address, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusPill(text = device.deviceClass.uppercase(), color = VioletAccent)
+                    if (device.isBonded) StatusPill(text = "PAIRED", color = TxGreen)
+                    if (device.rssi != null) StatusPill(text = "${device.rssi} dBm", color = CyanAccent)
+                }
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = "Open SPP Console", tint = TextMuted)
         }
     }
 }

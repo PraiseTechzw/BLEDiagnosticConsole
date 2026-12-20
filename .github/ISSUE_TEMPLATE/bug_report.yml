@@ -1,0 +1,91 @@
+name: Bug Report
+description: Report a crash, connection failure, GATT issue, or UI bug in MeterProbe.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue with **MeterProbe**. Please include hardware and GATT details below so we can reproduce it accurately.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps to trigger the issue.
+      placeholder: |
+        1. Open Scan and select device ...
+        2. Navigate to GATT Explorer / Protocol Lab ...
+        3. Tap Read / Write / Notify ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - BLE (Bluetooth Low Energy)
+        - Classic Bluetooth (RFCOMM / SPP)
+        - Both / General App
+    validations:
+      required: true
+
+  - type: input
+    id: device_model
+    attributes:
+      label: Android Device Model
+      placeholder: e.g., Pixel 8 Pro, Samsung Galaxy S24
+    validations:
+      required: true
+
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version / API Level
+      placeholder: e.g., Android 15 (API 35)
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: MeterProbe Version / Commit
+      placeholder: e.g., v2.5.0
+    validations:
+      required: false
+
+  - type: input
+    id: target_hardware
+    attributes:
+      label: Target BLE / Classic Hardware
+      description: Peripheral model, chipset, or firmware (if relevant).
+      placeholder: e.g., nRF52840 dev board, ESP32-S3, BLE multimeter
+    validations:
+      required: false
+
+  - type: input
+    id: gatt_status
+    attributes:
+      label: GATT Status / Error Code
+      description: Status code shown in Timeline or Console, if any.
+      placeholder: e.g., GATT_ERROR (133), GATT_INSUFFICIENT_ENCRYPTION (15)
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Exported Logs / Stack Trace
+      description: Paste relevant snippets from Timeline CSV, Session TXT export, or Logcat. Remove any sensitive device identifiers if needed.
+      render: text
+    validations:
+      required: false

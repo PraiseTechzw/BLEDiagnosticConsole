@@ -1,0 +1,49 @@
+name: Feature Request
+description: Suggest a new protocol decoder, hardware control, UI improvement, or workflow feature.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **MeterProbe** better? Describe the use case and hardware/protocol details below.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or diagnostic task would this feature improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision the feature working in the app.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      options:
+        - BLE Scanner / Advertisement Inspector
+        - Device Control & PHY / MTU
+        - GATT Explorer / Snapshots
+        - Protocol Lab / Console
+        - Classic Bluetooth (RFCOMM / SPP)
+        - Logs / Timeline / Export
+        - UI / Theme / Accessibility
+        - CI/CD & Documentation
+    validations:
+      required: false
+
+  - type: textarea
+    id: spec_references
+    attributes:
+      label: References or Protocol Specs (Optional)
+      description: Links to Bluetooth SIG specifications, characteristic UUIDs, datasheets, or mockups.
+    validations:
+      required: false

@@ -1,7 +1,10 @@
 package com.praisetechzw.meterprobe.ui.screen.log
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,13 +15,13 @@ import com.praisetechzw.meterprobe.repository.BleRepository
 import com.praisetechzw.meterprobe.util.TimestampUtils.toReadableTimestamp
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-
 import java.io.File
 import java.io.FileOutputStream
 
 data class LogUiState(
     val sessions: List<SessionEntity> = emptyList(),
     val logs: List<PacketLogEntity> = emptyList(),
+    val packetCounts: Map<Long, Int> = emptyMap(),
     val search: String = ""
 )
 
@@ -32,16 +35,18 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
         _search
     ) { sessionList, logList, currentSearch ->
         val filtered = sessionList.filter { session ->
-            if (currentSearch.isEmpty()) true
+            if (currentSearch.isBlank()) true
             else {
                 (session.deviceName?.contains(currentSearch, ignoreCase = true) == true) ||
-                (session.macAddress?.contains(currentSearch, ignoreCase = true) == true) ||
-                (session.sessionName?.contains(currentSearch, ignoreCase = true) == true)
+                    (session.macAddress?.contains(currentSearch, ignoreCase = true) == true) ||
+                    (session.sessionName?.contains(currentSearch, ignoreCase = true) == true)
             }
         }
+        val counts = logList.groupingBy { it.sessionId }.eachCount()
         LogUiState(
             sessions = filtered,
             logs = logList,
+            packetCounts = counts,
             search = currentSearch
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LogUiState())
@@ -50,11 +55,8 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
         _search.value = search
     }
 
-    fun clearSessions() {
-        viewModelScope.launch { 
-            repository.clearSessions()
-            repository.clearLogs()
-        }
+    fun clearAll() {
+        viewModelScope.launch { repository.clearHistory() }
     }
 
     fun deleteSession(sessionId: Long) {
@@ -64,10 +66,6 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
         }
     }
 
-    fun clearLogs() {
-        viewModelScope.launch { repository.clearLogs() }
-    }
-
     fun exportLogs(context: Context) {
         viewModelScope.launch {
             val logs = uiState.value.logs
@@ -75,25 +73,35 @@ class LogViewModel(private val repository: BleRepository) : ViewModel() {
                 Toast.makeText(context, "No logs to export", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-
             try {
                 val timestamp = System.currentTimeMillis()
                 val filename = "MeterProbe_log_$timestamp.txt"
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val file = File(downloadsDir, filename)
-                
-                FileOutputStream(file).use { out ->
-                    out.write("MeterProbe Packet Log — ${timestamp.toReadableTimestamp()}\n".toByteArray())
-                    out.write("=========================================\n\n".toByteArray())
+                val content = buildString {
+                    appendLine("MeterProbe Packet Log — ${timestamp.toReadableTimestamp()}")
+                    appendLine("=========================================")
+                    appendLine()
                     logs.forEach { log ->
                         val uuidShort = log.characteristicUuid?.take(8) ?: "--"
                         val hex = log.payloadHex ?: ""
-                        val ascii = log.payloadAscii ?: ""
-                        val line = "[${log.timestamp.toReadableTimestamp()}] ${log.direction}  UUID:${uuidShort}  HEX:${hex}  ASCII:${ascii}\n"
-                        out.write(line.toByteArray())
+                        val ascii = log.payloadTextPreview ?: ""
+                        appendLine("[${log.timestamp.toReadableTimestamp()}] [${log.transportType}] ${log.direction} ${log.eventType} UUID:$uuidShort HEX:$hex TXT:$ascii")
                     }
                 }
-                Toast.makeText(context, "Log exported to Downloads/$filename", Toast.LENGTH_LONG).show()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = context.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Could not create export file")
+                    resolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
+                } else {
+                    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    FileOutputStream(File(downloadsDir, filename)).use { it.write(content.toByteArray()) }
+                }
+                Toast.makeText(context, "Exported to Downloads/$filename", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
             }

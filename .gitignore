@@ -13,3 +13,23 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Android build outputs & packages
+/app/build/
+dist/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Release signing keystores & credentials
+*.jks
+release.keystore
+keystore.properties
+google-services.json
+
+# Local environment & secrets
+.env
+.env.local
+.env.*.local
+

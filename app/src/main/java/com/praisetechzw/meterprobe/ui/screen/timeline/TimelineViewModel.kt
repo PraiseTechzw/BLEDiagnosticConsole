@@ -11,10 +11,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.praisetechzw.meterprobe.data.db.PacketLogEntity
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.util.GattUtils
 import com.praisetechzw.meterprobe.util.TimestampUtils.toReadableTimestamp
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.io.OutputStream
 
 data class TimelineUiState(
     val logs: List<PacketLogEntity> = emptyList(),
@@ -37,18 +37,16 @@ class TimelineViewModel(
         _selectedChar
     ) { logList, currentFilter, currentChar ->
         val chars = logList.mapNotNull { it.characteristicUuid }.distinct()
-        
         val filtered = logList.filter { log ->
             val matchFilter = when (currentFilter) {
                 "TX" -> log.direction == "TX"
                 "RX" -> log.direction == "RX"
-                "EVENT" -> log.direction == "INTERNAL"
+                "INTERNAL" -> log.direction == "INTERNAL"
                 else -> true
             }
-            val matchChar = if (currentChar == null) true else log.characteristicUuid == currentChar
+            val matchChar = currentChar == null || log.characteristicUuid == currentChar
             matchFilter && matchChar
         }
-
         TimelineUiState(
             logs = filtered,
             availableCharacteristics = chars,
@@ -61,8 +59,8 @@ class TimelineViewModel(
         _filter.value = filter
     }
 
-    fun setSelectedChar(char: String?) {
-        _selectedChar.value = char
+    fun setSelectedChar(charUuid: String?) {
+        _selectedChar.value = charUuid
     }
 
     fun exportSession(context: Context) {
@@ -72,37 +70,36 @@ class TimelineViewModel(
                 Toast.makeText(context, "No logs to export", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-
             try {
                 val csvContent = buildString {
-                    append("Timestamp,Direction,EventType,Service,Characteristic,HEX,ASCII,Status,MTU,Error\n")
+                    appendLine("Timestamp,Transport,Direction,EventType,Service,Characteristic,Bytes,HEX,Preview,Status,Error")
                     logs.forEach { log ->
                         val line = listOf(
                             log.timestamp.toReadableTimestamp(),
+                            log.transportType,
                             log.direction,
                             log.eventType,
                             log.serviceUuid ?: "",
                             log.characteristicUuid ?: "",
+                            (log.payloadSize ?: 0).toString(),
                             log.payloadHex?.replace(",", " ") ?: "",
-                            log.payloadAscii?.replace(",", " ") ?: "",
-                            log.gattStatus ?: "",
-                            log.mtuAtTime ?: "",
+                            log.payloadTextPreview?.replace(",", " ")?.replace("\n", " ") ?: "",
+                            log.status?.let { GattUtils.gattStatusName(it) } ?: "",
                             log.errorMessage?.replace(",", ";") ?: ""
                         ).joinToString(",")
-                        append(line + "\n")
+                        appendLine(line)
                     }
                 }
-                
-                val fileName = "Session_${sessionId}_Forensic_${System.currentTimeMillis()}.csv"
-                saveFileToExternalStorage(context, fileName, "text/csv", csvContent)
-                Toast.makeText(context, "Session exported to Downloads", Toast.LENGTH_LONG).show()
+                val fileName = "Session_${sessionId}_${System.currentTimeMillis()}.csv"
+                saveFileToDownloads(context, fileName, "text/csv", csvContent)
+                Toast.makeText(context, "Exported to Downloads/$fileName", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    private fun saveFileToExternalStorage(context: Context, name: String, mimeType: String, content: String) {
+    private fun saveFileToDownloads(context: Context, name: String, mimeType: String, content: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val contentValues = ContentValues().apply {
@@ -111,15 +108,11 @@ class TimelineViewModel(
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
-            uri?.let {
-                resolver.openOutputStream(it)?.use { stream ->
-                    stream.write(content.toByteArray())
-                }
-            }
+                ?: throw IllegalStateException("Could not create MediaStore file")
+            resolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
         } else {
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val file = java.io.File(downloadsDir, name)
-            java.io.FileOutputStream(file).use { it.write(content.toByteArray()) }
+            java.io.FileOutputStream(java.io.File(downloadsDir, name)).use { it.write(content.toByteArray()) }
         }
     }
 

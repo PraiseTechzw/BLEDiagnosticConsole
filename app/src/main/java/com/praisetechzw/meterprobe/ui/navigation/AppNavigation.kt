@@ -1,5 +1,6 @@
 package com.praisetechzw.meterprobe.ui.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -7,6 +8,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.ui.screen.classic.ClassicConsoleScreen
 import com.praisetechzw.meterprobe.ui.screen.console.ConsoleScreen
 import com.praisetechzw.meterprobe.ui.screen.dashboard.DashboardScreen
 import com.praisetechzw.meterprobe.ui.screen.device.DeviceScreen
@@ -15,6 +17,7 @@ import com.praisetechzw.meterprobe.ui.screen.log.LogScreen
 import com.praisetechzw.meterprobe.ui.screen.protocollab.ProtocolLabScreen
 import com.praisetechzw.meterprobe.ui.screen.scan.ScanScreen
 import com.praisetechzw.meterprobe.ui.screen.settings.SettingsScreen
+import com.praisetechzw.meterprobe.ui.screen.snapshot.SnapshotScreen
 import com.praisetechzw.meterprobe.ui.screen.timeline.TimelineScreen
 
 @Composable
@@ -39,7 +42,7 @@ fun AppNavigation(
             LogScreen(navController, bleRepository)
         }
         composable(BottomNavItem.Settings.route) {
-            SettingsScreen(navController)
+            SettingsScreen(navController, bleRepository)
         }
 
         composable(
@@ -54,15 +57,28 @@ fun AppNavigation(
             route = "device/{address}",
             arguments = listOf(navArgument("address") { type = NavType.StringType })
         ) { backStackEntry ->
-            val address = backStackEntry.arguments?.getString("address") ?: ""
+            val address = Uri.decode(backStackEntry.arguments?.getString("address") ?: "")
             DeviceScreen(navController, address, bleRepository)
+        }
+
+        composable(
+            route = "classic/{address}",
+            arguments = listOf(navArgument("address") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val address = Uri.decode(backStackEntry.arguments?.getString("address") ?: "")
+            ClassicConsoleScreen(navController, address, bleRepository)
         }
 
         composable("gatt") {
             GattExplorerScreen(navController, bleRepository)
         }
 
-        composable("console?uuid={uuid}&service={service}",
+        composable("snapshot") {
+            SnapshotScreen(navController, bleRepository)
+        }
+
+        composable(
+            route = "console?uuid={uuid}&service={service}",
             arguments = listOf(
                 navArgument("uuid") { defaultValue = "" },
                 navArgument("service") { defaultValue = "" }

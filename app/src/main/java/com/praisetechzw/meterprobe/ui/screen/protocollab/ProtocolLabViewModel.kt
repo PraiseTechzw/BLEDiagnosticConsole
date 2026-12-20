@@ -7,23 +7,28 @@ import androidx.lifecycle.viewModelScope
 import com.praisetechzw.meterprobe.data.db.FavoriteProtocolEntity
 import com.praisetechzw.meterprobe.data.db.PacketLogEntity
 import com.praisetechzw.meterprobe.data.model.BleEvent
+import com.praisetechzw.meterprobe.data.model.DiscoveredGattService
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.util.GattUtils
 import com.praisetechzw.meterprobe.util.HexUtils.hexToByteArray
+import com.praisetechzw.meterprobe.util.HexUtils.isValidHex
 import com.praisetechzw.meterprobe.util.HexUtils.toHexString
+import com.praisetechzw.meterprobe.util.HexUtils.toPrintableAscii
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.util.*
+import java.util.UUID
 
 data class LabInteraction(
     val id: String = UUID.randomUUID().toString(),
     val write: PacketLogEntity,
-    val responses: MutableList<PacketLogEntity> = mutableListOf(),
-    val isPending: Boolean = false
+    val responses: List<PacketLogEntity> = emptyList(),
+    val isPending: Boolean = false,
+    val writeType: Int = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
 )
 
 data class ProtocolLabUiState(
-    val services: List<String> = emptyList(),
-    val characteristics: Map<String, List<String>> = emptyMap(),
+    val services: List<DiscoveredGattService> = emptyList(),
     val selectedService: String? = null,
     val selectedCharacteristic: String? = null,
     val payloadInput: String = "",
@@ -32,7 +37,7 @@ data class ProtocolLabUiState(
     val interactions: List<LabInteraction> = emptyList(),
     val favorites: List<FavoriteProtocolEntity> = emptyList(),
     val isExpertMode: Boolean = false,
-    val isHexValid: Boolean = true,
+    val isInputValid: Boolean = true,
     val showConfirmation: Boolean = false,
     val commandHistory: List<PacketLogEntity> = emptyList(),
     val isUartMode: Boolean = false,
@@ -48,17 +53,21 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
 
     init {
         viewModelScope.launch {
-            repository.discoveredGattServices.collect { services ->
-                val serviceUuids: List<String> = services.map { it.uuid.toString() }
-                val charMap = services.associate { s ->
-                    s.uuid.toString() to s.characteristics.map { it.uuid.toString() }
+            repository.enrichedGattServices.collect { services ->
+                val isUart = services.any { it.isNUS }
+                _uiState.update { state ->
+                    val autoSvc = state.selectedService ?: services.firstOrNull { it.isNUS }?.uuid?.toString()
+                        ?: services.firstOrNull { s -> s.characteristics.any { it.canWrite() } }?.uuid?.toString()
+                    val autoChar = state.selectedCharacteristic ?: services
+                        .firstOrNull { it.uuid.toString() == autoSvc }
+                        ?.characteristics?.firstOrNull { it.canWrite() }?.uuid?.toString()
+                    state.copy(
+                        services = services,
+                        isUartMode = isUart,
+                        selectedService = autoSvc,
+                        selectedCharacteristic = autoChar
+                    )
                 }
-                val isUart = serviceUuids.any { it.contains("6e40fc00-b5a3-f393-e0a9-e50e24dcca9e", ignoreCase = true) }
-                _uiState.update { it.copy(
-                    services = serviceUuids,
-                    characteristics = charMap,
-                    isUartMode = isUart
-                ) }
             }
         }
 
@@ -68,13 +77,15 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
             }
         }
 
-        // Listen for notifications and suggestions
         viewModelScope.launch {
             repository.bleEvents.collect { event ->
                 when (event) {
                     is BleEvent.CharacteristicChanged -> correlateNotification(event)
                     is BleEvent.ProtocolSuggestion -> {
-                        _uiState.update { it.copy(suggestions = it.suggestions + event) }
+                        _uiState.update { state ->
+                            if (state.suggestions.any { it.serviceUuid == event.serviceUuid }) state
+                            else state.copy(suggestions = state.suggestions + event)
+                        }
                     }
                     else -> {}
                 }
@@ -83,7 +94,10 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
     }
 
     fun selectService(uuid: String?) {
-        _uiState.update { it.copy(selectedService = uuid, selectedCharacteristic = null) }
+        val firstWritable = _uiState.value.services
+            .firstOrNull { it.uuid.toString() == uuid }
+            ?.characteristics?.firstOrNull { it.canWrite() }?.uuid?.toString()
+        _uiState.update { it.copy(selectedService = uuid, selectedCharacteristic = firstWritable) }
     }
 
     fun selectCharacteristic(uuid: String?) {
@@ -91,10 +105,15 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
     }
 
     fun updatePayload(input: String) {
-        val isValid = if (_uiState.value.payloadType == PayloadType.HEX) {
-            input.isEmpty() || input.matches(Regex("^[0-9A-Fa-f\\s]*$"))
-        } else true
-        _uiState.update { it.copy(payloadInput = input, isHexValid = isValid) }
+        val valid = when (_uiState.value.payloadType) {
+            PayloadType.HEX -> input.isValidHex()
+            PayloadType.ASCII -> true
+            PayloadType.BYTES -> input.isBlank() || input.split(",").all { tok ->
+                val v = tok.trim().toIntOrNull()
+                v != null && v in 0..255
+            }
+        }
+        _uiState.update { it.copy(payloadInput = input, isInputValid = valid) }
     }
 
     fun setPayloadType(type: PayloadType) {
@@ -110,12 +129,19 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
         _uiState.update { it.copy(isExpertMode = !it.isExpertMode) }
     }
 
+    fun clearInteractions() {
+        _uiState.update { it.copy(interactions = emptyList()) }
+    }
+
+    fun dismissSuggestion(serviceUuid: UUID) {
+        _uiState.update { s -> s.copy(suggestions = s.suggestions.filterNot { it.serviceUuid == serviceUuid }) }
+    }
+
     fun requestSend() {
-        if (_uiState.value.isExpertMode) {
-            confirmSend()
-        } else {
-            _uiState.update { it.copy(showConfirmation = true) }
-        }
+        val state = _uiState.value
+        if (!state.isInputValid || state.payloadInput.isBlank() || state.selectedCharacteristic == null) return
+        if (state.isExpertMode) confirmSend()
+        else _uiState.update { it.copy(showConfirmation = true) }
     }
 
     fun dismissConfirmation() {
@@ -128,45 +154,45 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
         val characteristic = state.selectedCharacteristic ?: return
         val payload = when (state.payloadType) {
             PayloadType.HEX -> state.payloadInput.hexToByteArray()
-            PayloadType.ASCII -> state.payloadInput.toByteArray()
-            PayloadType.BYTES -> state.payloadInput.split(",").mapNotNull { it.trim().toIntOrNull()?.toByte() }.toByteArray()
+            PayloadType.ASCII -> state.payloadInput.toByteArray(Charsets.UTF_8)
+            PayloadType.BYTES -> state.payloadInput.split(",")
+                .mapNotNull { it.trim().toIntOrNull()?.toByte() }.toByteArray()
         }
+        if (payload.isEmpty()) return
         executeRawSend(service, characteristic, payload, state.writeType)
     }
 
     private fun executeRawSend(service: String, characteristic: String, payload: ByteArray, writeType: Int) {
         viewModelScope.launch {
             _uiState.update { it.copy(showConfirmation = false) }
-            
-            // Interaction tracking for the terminal
             val writeEntity = PacketLogEntity(
-                sessionId = repository.currentSessionIdFlow.value ?: 0,
-                deviceIdentifier = "LAB_INJ",
+                sessionId = repository.currentSessionIdFlow.value ?: 0L,
+                deviceAddress = repository.selectedDevice.value?.address ?: "LAB",
+                transportType = "BLE",
                 timestamp = System.currentTimeMillis(),
                 direction = "TX",
                 eventType = "WRITE",
                 serviceUuid = service,
                 characteristicUuid = characteristic,
                 payloadHex = payload.toHexString(),
-                payloadSize = payload.size,
-                writeType = writeType
+                payloadTextPreview = payload.toPrintableAscii(),
+                payloadSize = payload.size
             )
 
-            val interaction = LabInteraction(write = writeEntity, isPending = true)
-            _uiState.update { 
+            val interaction = LabInteraction(write = writeEntity, isPending = true, writeType = writeType)
+            _uiState.update {
                 it.copy(
                     interactions = it.interactions + interaction,
-                    commandHistory = (listOf(writeEntity) + it.commandHistory).take(10)
-                ) 
+                    commandHistory = (listOf(writeEntity) + it.commandHistory.filterNot { h -> h.payloadHex == writeEntity.payloadHex }).take(10)
+                )
             }
 
             repository.writeCharacteristic(UUID.fromString(service), UUID.fromString(characteristic), payload, writeType)
-            
-            // Interaction stays pending for a few seconds to catch replies
+
             delay(5000)
-            _uiState.update { s -> 
-                s.copy(interactions = s.interactions.map { 
-                    if (it.id == interaction.id) it.copy(isPending = false) else it 
+            _uiState.update { s ->
+                s.copy(interactions = s.interactions.map {
+                    if (it.id == interaction.id) it.copy(isPending = false) else it
                 })
             }
         }
@@ -174,43 +200,46 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
 
     fun replayInteraction(interaction: LabInteraction) {
         val service = interaction.write.serviceUuid ?: return
-        val char = interaction.write.characteristicUuid ?: return
+        val ch = interaction.write.characteristicUuid ?: return
         val payload = interaction.write.payloadHex?.hexToByteArray() ?: return
-        executeRawSend(service, char, payload, interaction.write.writeType ?: BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        executeRawSend(service, ch, payload, interaction.writeType)
     }
 
     private fun correlateNotification(event: BleEvent.CharacteristicChanged) {
         val lastPending = _uiState.value.interactions.findLast { it.isPending } ?: return
-        
         val responseEntity = PacketLogEntity(
-            sessionId = 0, // Lab view doesn't necessarily care about session consistency for correlation
-            deviceIdentifier = "LAB",
+            sessionId = repository.currentSessionIdFlow.value ?: 0L,
+            deviceAddress = repository.selectedDevice.value?.address ?: "LAB",
+            transportType = "BLE",
             timestamp = event.occurredAt,
             direction = "RX",
-            eventType = "NOTIFICATION",
-            serviceUuid = event.serviceUuid.toString(),
+            eventType = if (event.indication) "INDICATION" else "NOTIFICATION",
+            serviceUuid = event.serviceUuid?.toString(),
             characteristicUuid = event.characteristicUuid.toString(),
             payloadHex = event.value.toHexString(),
+            payloadTextPreview = GattUtils.decodeSmartSummary(event.characteristicUuid, event.value)
+                ?: event.value.toPrintableAscii(),
             payloadSize = event.value.size
         )
 
         _uiState.update { s ->
-            s.copy(interactions = s.interactions.map { 
-                if (it.id == lastPending.id) {
-                    it.copy(responses = (it.responses + responseEntity).toMutableList())
-                } else it
+            s.copy(interactions = s.interactions.map {
+                if (it.id == lastPending.id) it.copy(responses = it.responses + responseEntity) else it
             })
         }
     }
 
     fun saveToFavorites(name: String) {
         val state = _uiState.value
+        val svc = state.selectedService ?: return
+        val ch = state.selectedCharacteristic ?: return
+        if (name.isBlank() || state.payloadInput.isBlank()) return
         viewModelScope.launch {
             repository.saveFavoriteProtocol(
                 FavoriteProtocolEntity(
-                    name = name,
-                    serviceUuid = state.selectedService ?: "",
-                    characteristicUuid = state.selectedCharacteristic ?: "",
+                    name = name.trim(),
+                    serviceUuid = svc,
+                    characteristicUuid = ch,
                     payloadHex = state.payloadInput,
                     writeType = state.writeType
                 )
@@ -218,19 +247,24 @@ class ProtocolLabViewModel(private val repository: BleRepository) : ViewModel() 
         }
     }
 
+    fun deleteFavorite(favorite: FavoriteProtocolEntity) {
+        viewModelScope.launch {
+            repository.deleteFavoriteProtocol(favorite)
+        }
+    }
+
     fun loadFavorite(favorite: FavoriteProtocolEntity) {
-        _uiState.update { 
+        _uiState.update {
             it.copy(
                 selectedService = favorite.serviceUuid,
                 selectedCharacteristic = favorite.characteristicUuid,
                 payloadInput = favorite.payloadHex,
                 writeType = favorite.writeType,
-                payloadType = PayloadType.HEX
+                payloadType = PayloadType.HEX,
+                isInputValid = favorite.payloadHex.isValidHex()
             )
         }
     }
-
-    suspend fun delay(ms: Long) = kotlinx.coroutines.delay(ms)
 
     class Factory(private val repository: BleRepository) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

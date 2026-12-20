@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Hardware & Troubleshooting Guide
+    url: https://github.com/PraiseTechzw/BLEDiagnosticConsole/blob/main/docs/HARDWARE_GUIDE.md
+    about: Check Bluetooth permissions, GATT queue behavior, MTU/PHY notes, and Classic SPP setup before filing a bug.
+  - name: Security Policy
+    url: https://github.com/PraiseTechzw/BLEDiagnosticConsole/blob/main/SECURITY.md
+    about: Report security vulnerabilities privately instead of opening a public issue.

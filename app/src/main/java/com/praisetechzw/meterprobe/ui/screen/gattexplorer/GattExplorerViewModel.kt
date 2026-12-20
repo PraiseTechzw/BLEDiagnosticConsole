@@ -3,135 +3,121 @@ package com.praisetechzw.meterprobe.ui.screen.gattexplorer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.praisetechzw.meterprobe.data.model.BleEvent
 import com.praisetechzw.meterprobe.data.model.CharacteristicInfo
 import com.praisetechzw.meterprobe.data.model.DescriptorInfo
-import com.praisetechzw.meterprobe.data.model.BleEvent
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.util.GattUtils
 import com.praisetechzw.meterprobe.util.HexUtils.toHexString
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+data class EnrichedCharItem(
+    val info: CharacteristicInfo,
+    val displayName: String,
+    val customLabel: String?,
+    val isNus: Boolean,
+    val isSubscribed: Boolean,
+    val lastBytes: ByteArray? = null
+)
+
 data class ServiceInfo(
     val uuid: UUID,
     val name: String,
-    val characteristics: List<CharacteristicInfo>
+    val isNus: Boolean,
+    val characteristics: List<EnrichedCharItem>
 )
 
 data class GattExplorerUiState(
     val services: List<ServiceInfo> = emptyList(),
+    val activeSubscriptions: Set<UUID> = emptySet(),
     val isLoading: Boolean = false
 )
 
 class GattExplorerViewModel(private val repository: BleRepository) : ViewModel() {
 
-    private val _services = MutableStateFlow<List<ServiceInfo>>(emptyList())
-    
-    val uiState: StateFlow<GattExplorerUiState> = _services
-        .map { GattExplorerUiState(services = it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GattExplorerUiState())
+    private val latestCharBytes = MutableStateFlow<Map<UUID, ByteArray>>(emptyMap())
+    private val latestDescHex = MutableStateFlow<Map<UUID, String>>(emptyMap())
+
+    val uiState: StateFlow<GattExplorerUiState> = combine(
+        repository.enrichedGattServices,
+        repository.activeSubscriptions,
+        latestCharBytes,
+        latestDescHex
+    ) { discovered, subs, charBytes, descHex ->
+        val mapped = discovered.map { svc ->
+            ServiceInfo(
+                uuid = svc.uuid,
+                name = svc.name ?: "Custom Service (${GattUtils.shortUuid(svc.uuid)})",
+                isNus = svc.isNUS,
+                characteristics = svc.characteristics.map { c ->
+                    val raw = charBytes[c.uuid]
+                    EnrichedCharItem(
+                        info = CharacteristicInfo(
+                            uuid = c.uuid,
+                            serviceUuid = svc.uuid,
+                            properties = c.properties,
+                            descriptors = c.descriptors.map { d ->
+                                DescriptorInfo(
+                                    uuid = d.uuid,
+                                    lastValueHex = descHex[d.uuid] ?: d.valueHex,
+                                    lastUpdatedTimestamp = null
+                                )
+                            },
+                            lastReadHex = raw?.toHexString(),
+                            lastReadTimestamp = if (raw != null) System.currentTimeMillis() else null
+                        ),
+                        displayName = c.label ?: c.name ?: "Characteristic ${GattUtils.shortUuid(c.uuid)}",
+                        customLabel = c.label,
+                        isNus = c.isNUS,
+                        isSubscribed = c.uuid in subs,
+                        lastBytes = raw
+                    )
+                }
+            )
+        }
+        GattExplorerUiState(services = mapped, activeSubscriptions = subs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GattExplorerUiState())
 
     init {
-        // Bind runtime-discovered services to the UI.
         viewModelScope.launch {
-            repository.discoveredGattServices.collect { discovered ->
-                _services.value = discovered.map { service ->
-                    ServiceInfo(
-                        uuid = service.uuid,
-                        name = service.name ?: service.uuid.toString(),
-                        characteristics = service.characteristics.map { c ->
-                            CharacteristicInfo(
-                                uuid = c.uuid,
-                                serviceUuid = service.uuid,
-                                properties = c.properties,
-                                descriptors = c.descriptors.map { d ->
-                                    DescriptorInfo(
-                                        uuid = d.uuid,
-                                        lastValueHex = d.valueHex,
-                                        lastUpdatedTimestamp = null
-                                    )
-                                },
-                                lastReadHex = null,
-                                lastReadTimestamp = null,
-                            )
+            repository.bleEvents.collect { event ->
+                when (event) {
+                    is BleEvent.CharacteristicRead -> {
+                        latestCharBytes.update { it + (event.characteristicUuid to event.value) }
+                    }
+                    is BleEvent.CharacteristicChanged -> {
+                        latestCharBytes.update { it + (event.characteristicUuid to event.value) }
+                    }
+                    is BleEvent.DescriptorRead -> {
+                        event.value?.let { v ->
+                            latestDescHex.update { it + (event.descriptorUuid to v.toHexString()) }
                         }
-                    )
+                    }
+                    is BleEvent.DescriptorWrite -> {
+                        event.value?.let { v ->
+                            latestDescHex.update { it + (event.descriptorUuid to v.toHexString()) }
+                        }
+                    }
+                    else -> {}
                 }
             }
         }
-
-        // Collect GATT events to update characteristic values in real-time.
-        viewModelScope.launch {
-            repository.bleEvents.collect { event ->
-                handleGattEvent(event)
-            }
-        }
     }
 
-    private fun handleGattEvent(event: BleEvent) {
-        when (event) {
-            is BleEvent.CharacteristicRead -> updateCharValue(event.characteristicUuid, event.value.toHexString())
-            is BleEvent.CharacteristicChanged -> updateCharValue(event.characteristicUuid, event.value.toHexString())
-            is BleEvent.DescriptorRead -> updateDescriptorValue(
-                characteristicUuid = event.characteristicUuid,
-                descriptorUuid = event.descriptorUuid,
-                value = event.value
-            )
-            is BleEvent.DescriptorWrite -> updateDescriptorValue(
-                characteristicUuid = event.characteristicUuid,
-                descriptorUuid = event.descriptorUuid,
-                value = event.value
-            )
-            else -> {}
-        }
-    }
-
-    private fun updateCharValue(uuid: UUID, hex: String) {
-        _services.value = _services.value.map { service ->
-            service.copy(characteristics = service.characteristics.map { char ->
-                if (char.uuid == uuid) char.copy(lastReadHex = hex, lastReadTimestamp = System.currentTimeMillis())
-                else char
-            })
-        }
-    }
-
-    private fun updateDescriptorValue(characteristicUuid: UUID, descriptorUuid: UUID, value: ByteArray?) {
-        val hex = value?.toHexString()
-        val now = System.currentTimeMillis()
-        _services.value = _services.value.map { service ->
-            service.copy(characteristics = service.characteristics.map { char ->
-                if (char.uuid != characteristicUuid) return@map char
-                char.copy(
-                    descriptors = char.descriptors.map { desc ->
-                        if (desc.uuid != descriptorUuid) desc
-                        else desc.copy(lastValueHex = hex, lastUpdatedTimestamp = now)
-                    }
-                )
-            })
-        }
-    }
-
-    fun read(serviceUuid: UUID, charUuid: UUID) {
-        viewModelScope.launch {
-            repository.readCharacteristic(serviceUuid, charUuid)
-        }
-    }
-
-    fun readDescriptor(serviceUuid: UUID, charUuid: UUID, descriptorUuid: UUID) {
+    fun refreshServices() = repository.discoverBleServices()
+    fun read(serviceUuid: UUID, charUuid: UUID) = repository.readCharacteristic(serviceUuid, charUuid)
+    fun readDescriptor(serviceUuid: UUID, charUuid: UUID, descriptorUuid: UUID) =
         repository.readDescriptor(serviceUuid, charUuid, descriptorUuid)
-    }
+    fun enableNotifications(serviceUuid: UUID, charUuid: UUID) = repository.enableNotifications(serviceUuid, charUuid)
+    fun enableIndications(serviceUuid: UUID, charUuid: UUID) = repository.enableIndications(serviceUuid, charUuid)
+    fun disableCccd(serviceUuid: UUID, charUuid: UUID) = repository.disableNotifications(serviceUuid, charUuid)
 
-    fun toggleNotifications(serviceUuid: UUID, charUuid: UUID, enabled: Boolean) {
-        if (enabled) repository.enableNotifications(serviceUuid, charUuid)
-        else repository.disableNotifications(serviceUuid, charUuid)
-    }
-
-    fun enableIndications(serviceUuid: UUID, charUuid: UUID) {
-        repository.enableIndications(serviceUuid, charUuid)
-    }
-
-    fun disableCccd(serviceUuid: UUID, charUuid: UUID) {
-        repository.disableNotifications(serviceUuid, charUuid)
+    fun saveLabel(charUuid: UUID, label: String) {
+        viewModelScope.launch {
+            repository.updateCharacteristicLabel(charUuid, label)
+        }
     }
 
     class Factory(private val repository: BleRepository) : ViewModelProvider.Factory {

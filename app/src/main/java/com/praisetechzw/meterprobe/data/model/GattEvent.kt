@@ -4,10 +4,6 @@ import java.util.UUID
 
 /**
  * Authoritative BLE event stream emitted by [com.praisetechzw.meterprobe.ble.BleManager].
- *
- * Notes:
- * - `occurredAt` is the time the event was observed inside the BLE callback.
- * - Service/descriptor UUIDs can be nullable when the mapping is temporarily missing.
  */
 sealed class BleEvent(open val occurredAt: Long) {
     data class ScanResultFound(
@@ -33,6 +29,25 @@ sealed class BleEvent(open val occurredAt: Long) {
     data class MtuChanged(
         val mtuSize: Int,
         val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class PhyChanged(
+        val txPhy: Int,
+        val rxPhy: Int,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class RssiRead(
+        val rssi: Int,
+        val status: Int,
+        override val occurredAt: Long,
+    ) : BleEvent(occurredAt)
+
+    data class BondStateChanged(
+        val address: String,
+        val bondState: Int,
         override val occurredAt: Long,
     ) : BleEvent(occurredAt)
 
@@ -84,9 +99,6 @@ sealed class BleEvent(open val occurredAt: Long) {
         override val occurredAt: Long,
     ) : BleEvent(occurredAt)
 
-    /**
-     * Emitted when analysis layer detects a potential stream or known protocol.
-     */
     data class ProtocolSuggestion(
         val serviceUuid: UUID,
         val suggestionType: SuggestionType,

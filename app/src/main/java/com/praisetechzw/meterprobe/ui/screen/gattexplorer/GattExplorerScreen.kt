@@ -1,16 +1,14 @@
 package com.praisetechzw.meterprobe.ui.screen.gattexplorer
 
-import android.bluetooth.BluetoothGattCharacteristic
-import androidx.compose.foundation.background
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,14 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import com.praisetechzw.meterprobe.data.model.CharacteristicInfo
 import com.praisetechzw.meterprobe.repository.BleRepository
-import com.praisetechzw.meterprobe.ui.theme.CyanAccent
-import com.praisetechzw.meterprobe.ui.theme.RxBlue
-import com.praisetechzw.meterprobe.ui.theme.SurfaceVariant
+import com.praisetechzw.meterprobe.ui.components.*
+import com.praisetechzw.meterprobe.ui.theme.*
+import com.praisetechzw.meterprobe.util.GattUtils
+import com.praisetechzw.meterprobe.util.HexUtils.toDecodedNumbers
+import com.praisetechzw.meterprobe.util.HexUtils.toPrintableAscii
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -36,187 +34,306 @@ fun GattExplorerScreen(
     viewModel: GattExplorerViewModel = viewModel(factory = GattExplorerViewModel.Factory(bleRepository))
 ) {
     val state by viewModel.uiState.collectAsState()
+    var labelTarget by remember { mutableStateOf<EnrichedCharItem?>(null) }
+    var labelDraft by remember { mutableStateOf("") }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("GATT Explorer") },
-                navigationIcon = {
-                    IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+    if (labelTarget != null) {
+        AlertDialog(
+            onDismissRequest = { labelTarget = null },
+            containerColor = DarkSurface,
+            title = { Text("Rename Characteristic", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(labelTarget!!.info.uuid.toString(), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    OutlinedTextField(
+                        value = labelDraft,
+                        onValueChange = { labelDraft = it },
+                        label = { Text("Custom Label") },
+                        placeholder = { Text("e.g. Active Energy kWh") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = labelTarget ?: return@TextButton
+                    if (labelDraft.isNotBlank()) viewModel.saveLabel(target.info.uuid, labelDraft)
+                    labelTarget = null
+                }) {
+                    Text("SAVE", color = CyanAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { labelTarget = null }) { Text("CANCEL", color = TextMuted) }
+            }
+        )
+    }
+
+    ProbeBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    title = {
+                        Column {
+                            Text("GATT Explorer", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                            Text(
+                                "${state.services.size} services • ${state.activeSubscriptions.size} active streams",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanAccent
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        NeuIconButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            onClick = { navController.popBackStack() }
+                        )
+                    },
+                    actions = {
+                        NeuIconButton(
+                            icon = Icons.Default.Refresh,
+                            contentDescription = "Rediscover GATT Services",
+                            activeColor = CyanAccent,
+                            onClick = { viewModel.refreshServices() }
+                        )
+                    }
+                )
+            }
+        ) { padding ->
+            if (state.services.isEmpty()) {
+                EmptyStatePanel(
+                    icon = Icons.Default.AccountTree,
+                    title = "No GATT Services Discovered",
+                    subtitle = "Connect to a BLE peripheral to inspect its services, characteristics, and descriptors.",
+                    actionLabel = "SCAN DEVICES",
+                    onAction = { navController.navigate("scan") },
+                    modifier = Modifier.padding(padding).fillMaxSize()
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.padding(padding).navigationBarsPadding().fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(state.services, key = { it.uuid.toString() }) { service ->
+                        ServiceCard(
+                            service = service,
+                            viewModel = viewModel,
+                            onRename = { ch ->
+                                labelTarget = ch
+                                labelDraft = ch.customLabel ?: ch.displayName
+                            },
+                            onWrite = { svcUuid, charUuid ->
+                                navController.navigate("console?uuid=${Uri.encode(charUuid.toString())}&service=${Uri.encode(svcUuid.toString())}")
+                            }
+                        )
                     }
                 }
-            )
-        }
-    ) { padding ->
-        LazyColumn(modifier = Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
-            items(state.services) { service ->
-                ServiceCard(service, viewModel, navController)
             }
-            item { Spacer(modifier = Modifier.height(32.dp)) }
         }
     }
 }
 
 @Composable
-fun ServiceCard(service: ServiceInfo, viewModel: GattExplorerViewModel, navController: NavController) {
+private fun ServiceCard(
+    service: ServiceInfo,
+    viewModel: GattExplorerViewModel,
+    onRename: (EnrichedCharItem) -> Unit,
+    onWrite: (UUID, UUID) -> Unit
+) {
     var expanded by remember { mutableStateOf(true) }
 
-    Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        Surface(
+    NeuCard(
+        accentGlow = if (service.isNus) TxGreen else CyanAccent.copy(alpha = 0.25f),
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            onClick = { expanded = !expanded },
-            color = SurfaceVariant,
-            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = if (expanded) 0.dp else 8.dp, bottomEnd = if (expanded) 0.dp else 8.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(service.name, fontWeight = FontWeight.Black, fontSize = 14.sp, color = CyanAccent)
-                    Text(service.uuid.toString(), fontSize = 10.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = Color.Gray)
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(service.name, style = MaterialTheme.typography.titleMedium, color = CyanAccent)
+                    if (service.isNus) StatusPill("UART", TxGreen)
                 }
-                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                Text(service.uuid.toString(), style = MaterialTheme.typography.labelSmall, color = TextMuted)
             }
-        }
-
-        if (expanded) {
-            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface).padding(8.dp)) {
-                service.characteristics.forEach { char ->
-                    CharacteristicItem(service.uuid, char, viewModel, navController)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun CharacteristicItem(serviceUuid: UUID, char: CharacteristicInfo, viewModel: GattExplorerViewModel, navController: NavController) {
-    Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-        Text("UUID: ${char.uuid.toString().take(8)}...", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Text(char.uuid.toString(), fontSize = 10.sp, color = Color.Gray, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-        
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Characteristic properties summary (derived from runtime discovery).
-        val canRead = char.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
-        val canWrite = (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) ||
-            (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
-        val canNotify = char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
-        val canIndicate = char.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
-
-        val propertySummary = buildString {
-            if (canRead) append("READ ")
-            if (canWrite) append("WRITE ")
-            if (canNotify) append("NOTIFY ")
-            if (canIndicate) append("INDICATE ")
-        }.trim()
-        if (propertySummary.isNotEmpty()) {
-            Text("Properties: $propertySummary", color = Color.Gray, fontSize = 12.sp)
-        }
-        
-        if (char.lastReadHex != null) {
-            Surface(color = Color.Black, shape = RoundedCornerShape(4.dp)) {
-                Text(
-                    char.lastReadHex,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    color = RxBlue,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    fontSize = 12.sp
+            IconButton(onClick = { expanded = !expanded }) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse Service" else "Expand Service",
+                    tint = TextGray
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                service.characteristics.forEach { ch ->
+                    HorizontalDivider(color = SubtleDivider)
+                    CharacteristicBlock(
+                        serviceUuid = service.uuid,
+                        item = ch,
+                        viewModel = viewModel,
+                        onRename = { onRename(ch) },
+                        onWrite = { onWrite(service.uuid, ch.info.uuid) }
+                    )
+                }
+            }
+        }
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CharacteristicBlock(
+    serviceUuid: UUID,
+    item: EnrichedCharItem,
+    viewModel: GattExplorerViewModel,
+    onRename: () -> Unit,
+    onWrite: () -> Unit
+) {
+    val ch = item.info
+    val canRead = GattUtils.isReadable(ch.properties)
+    val canWrite = GattUtils.isAnyWritable(ch.properties)
+    val canNotify = GattUtils.isNotifiable(ch.properties)
+    val canIndicate = GattUtils.isIndicatable(ch.properties)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(item.displayName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(ch.uuid.toString(), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+            }
+            IconButton(onClick = onRename) {
+                Icon(Icons.Default.Edit, contentDescription = "Rename Characteristic", tint = TextMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (canRead) StatusPill("READ", RxBlue)
+            if (canWrite) StatusPill("WRITE", TxGreen)
+            if (canNotify) StatusPill(if (item.isSubscribed) "NOTIFY ON" else "NOTIFY", if (item.isSubscribed) TxGreen else AmberWarn, showDot = item.isSubscribed)
+            if (canIndicate) StatusPill("INDICATE", VioletAccent)
+        }
+
+        if (item.lastBytes != null) {
+            val smart = GattUtils.decodeSmartSummary(ch.uuid, item.lastBytes)
+            NeuInsetWell(cornerRadius = 12.dp, contentPadding = PaddingValues(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (smart != null) {
+                        Text(smart, style = MaterialTheme.typography.bodyMedium, color = TxGreen, fontWeight = FontWeight.Bold)
+                    }
+                    Text("HEX: ${ch.lastReadHex ?: "--"}", style = MaterialTheme.typography.labelSmall, color = CyanAccent)
+                    Text("ASC: ${item.lastBytes.toPrintableAscii()}", style = MaterialTheme.typography.labelSmall, color = TextGray)
+                    Text("NUM: ${item.lastBytes.toDecodedNumbers()}", style = MaterialTheme.typography.labelSmall, color = AmberWarn)
+                }
+            }
+        }
+
+        // Action row with 48dp accessible touch targets
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canRead) {
-                TextButton(
-                    onClick = { viewModel.read(serviceUuid, char.uuid) },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                FilledTonalButton(
+                    onClick = { viewModel.read(serviceUuid, ch.uuid) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = RxBlue.copy(alpha = 0.14f),
+                        contentColor = RxBlue
+                    )
                 ) {
-                    Text("READ", fontSize = 12.sp)
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("READ")
                 }
             }
-
-            if (canNotify) {
-                TextButton(
-                    onClick = { viewModel.toggleNotifications(serviceUuid, char.uuid, enabled = true) },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                ) {
-                    Text("NOTIFY", fontSize = 12.sp)
-                }
-            }
-
-            if (canIndicate) {
-                TextButton(
-                    onClick = { viewModel.enableIndications(serviceUuid, char.uuid) },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                ) {
-                    Text("INDICATE", fontSize = 12.sp)
-                }
-            }
-
-            if (canNotify || canIndicate) {
-                TextButton(
-                    onClick = { viewModel.disableCccd(serviceUuid, char.uuid) },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-                ) {
-                    Text("DISABLE", fontSize = 12.sp)
-                }
-            }
-
             if (canWrite) {
-                TextButton(
-                    onClick = {
-                        navController.navigate("console?uuid=${char.uuid}&service=$serviceUuid")
-                    },
-                    modifier = Modifier.height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                FilledTonalButton(
+                    onClick = onWrite,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = TxGreen.copy(alpha = 0.14f),
+                        contentColor = TxGreen
+                    )
                 ) {
-                    Text("WRITE", fontSize = 12.sp)
+                    Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("WRITE")
+                }
+            }
+            if (canNotify) {
+                FilledTonalButton(
+                    onClick = {
+                        if (item.isSubscribed) viewModel.disableCccd(serviceUuid, ch.uuid)
+                        else viewModel.enableNotifications(serviceUuid, ch.uuid)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (item.isSubscribed) ErrorRed.copy(alpha = 0.14f) else AmberWarn.copy(alpha = 0.14f),
+                        contentColor = if (item.isSubscribed) ErrorRed else AmberWarn
+                    )
+                ) {
+                    Icon(
+                        if (item.isSubscribed) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (item.isSubscribed) "STOP" else "NOTIFY")
+                }
+            }
+            if (canIndicate && !item.isSubscribed) {
+                FilledTonalButton(
+                    onClick = { viewModel.enableIndications(serviceUuid, ch.uuid) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = VioletAccent.copy(alpha = 0.14f),
+                        contentColor = VioletAccent
+                    )
+                ) {
+                    Text("INDICATE")
                 }
             }
         }
 
-        if (char.descriptors.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("Descriptors:", color = Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            char.descriptors.forEach { desc ->
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (ch.descriptors.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            ch.descriptors.forEach { desc ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            desc.uuid.toString(),
-                            fontSize = 10.sp,
-                            color = Color.Gray,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
+                            GattUtils.getDescriptorName(desc.uuid),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextGray
                         )
                         Text(
-                            desc.lastValueHex ?: "--",
-                            fontSize = 10.sp,
-                            color = RxBlue,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
+                            "${GattUtils.shortUuid(desc.uuid)}  •  ${desc.lastValueHex ?: "--"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RxBlue
                         )
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = { viewModel.readDescriptor(serviceUuid, char.uuid, desc.uuid) },
-                            modifier = Modifier.height(28.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text("READ", fontSize = 10.sp)
-                        }
+                    TextButton(
+                        onClick = { viewModel.readDescriptor(serviceUuid, ch.uuid, desc.uuid) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("READ", color = CyanAccent, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        Divider(color = Color.DarkGray, modifier = Modifier.padding(top = 8.dp))
     }
 }

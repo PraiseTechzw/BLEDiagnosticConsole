@@ -1,34 +1,34 @@
 package com.praisetechzw.meterprobe.ui.screen.protocollab
 
 import android.bluetooth.BluetoothGattCharacteristic
-import androidx.compose.animation.*
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.scale
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import com.praisetechzw.meterprobe.ui.navigation.BottomNavItem
 import com.praisetechzw.meterprobe.data.db.FavoriteProtocolEntity
 import com.praisetechzw.meterprobe.repository.BleRepository
+import com.praisetechzw.meterprobe.ui.components.*
+import com.praisetechzw.meterprobe.ui.navigation.BottomNavItem
 import com.praisetechzw.meterprobe.ui.theme.*
-import com.praisetechzw.meterprobe.util.TimestampUtils.toReadableTimestamp
+import com.praisetechzw.meterprobe.util.GattUtils
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,40 +38,39 @@ fun ProtocolLabScreen(
     viewModel: ProtocolLabViewModel = viewModel(factory = ProtocolLabViewModel.Factory(bleRepository))
 ) {
     val state by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
     var showFavoriteDialog by remember { mutableStateOf(false) }
     var favoriteName by remember { mutableStateOf("") }
 
     if (state.showConfirmation) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissConfirmation() },
-            title = { Text("UNVERIFIED PROTOCOL WRITE") },
+            containerColor = DarkSurface,
+            title = { Text("Confirm Protocol Write", color = TextPrimary) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Executing manual writes may cause device instability or data loss. Proceed?",
-                        color = ErrorRed
+                        "Sending raw bytes directly to hardware. Verify payload before executing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AmberWarn
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = Color.Black)) {
+                    NeuInsetWell(cornerRadius = 12.dp, contentPadding = PaddingValues(10.dp)) {
                         Text(
-                            state.payloadInput.ifEmpty { "[NULL]" },
-                            modifier = Modifier.padding(12.dp),
-                            color = CyanAccent,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
+                            state.payloadInput.ifEmpty { "[EMPTY]" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = MonoFontFamily,
+                            color = CyanAccent
                         )
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.confirmSend() }) {
-                    Text("EXECUTE", color = ErrorRed, fontWeight = FontWeight.Bold)
+                    Text("EXECUTE", color = TxGreen, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.dismissConfirmation() }) {
-                    Text("ABORT")
+                    Text("CANCEL", color = TextMuted)
                 }
             }
         )
@@ -80,13 +79,16 @@ fun ProtocolLabScreen(
     if (showFavoriteDialog) {
         AlertDialog(
             onDismissRequest = { showFavoriteDialog = false },
-            title = { Text("SAVE PROTOCOL FAVORITE") },
+            containerColor = DarkSurface,
+            title = { Text("Save Favorite Command", color = TextPrimary) },
             text = {
                 OutlinedTextField(
                     value = favoriteName,
                     onValueChange = { favoriteName = it },
-                    label = { Text("Name label") },
-                    placeholder = { Text("e.g. Energy Reading Command") }
+                    label = { Text("Label") },
+                    placeholder = { Text("e.g. Poll Meter Voltage") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
@@ -94,167 +96,123 @@ fun ProtocolLabScreen(
                     viewModel.saveToFavorites(favoriteName)
                     showFavoriteDialog = false
                     favoriteName = ""
-                }) {
-                    Text("SAVE", color = CyanAccent)
-                }
+                }) { Text("SAVE", color = CyanAccent, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showFavoriteDialog = false }) {
-                    Text("CANCEL")
-                }
+                TextButton(onClick = { showFavoriteDialog = false }) { Text("CANCEL", color = TextMuted) }
             }
         )
     }
 
-    val canPop = navController.previousBackStackEntry != null
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            "Protocol Lab",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text(
-                            "Active Forensics Terminal",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent.copy(alpha = 0.6f)
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (canPop) {
-                        IconButton(onClick = { navController.popBackStack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    } else {
-                        IconButton(onClick = { }) {
-                            Icon(
-                                Icons.Default.Terminal,
-                                contentDescription = null,
-                                tint = CyanAccent
+    ProbeBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    title = {
+                        Column {
+                            Text("Protocol Lab", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                            Text(
+                                if (state.isExpertMode) "Expert Mode (Instant Write)" else "Safe Mode (Confirm Writes)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.isExpertMode) AmberWarn else TxGreen
                             )
                         }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.toggleExpertMode() }) {
-                        Icon(
-                            Icons.Default.VerifiedUser,
-                            contentDescription = "Expert Mode",
-                            tint = if (state.isExpertMode) CyanAccent else Color.Gray
+                    },
+                    actions = {
+                        if (state.interactions.isNotEmpty()) {
+                            NeuIconButton(
+                                icon = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear Terminal",
+                                onClick = { viewModel.clearInteractions() }
+                            )
+                        }
+                        NeuIconButton(
+                            icon = if (state.isExpertMode) Icons.Default.Bolt else Icons.Default.VerifiedUser,
+                            contentDescription = "Toggle Expert Mode",
+                            activeColor = if (state.isExpertMode) AmberWarn else TxGreen,
+                            onClick = { viewModel.toggleExpertMode() }
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkBackground)
-            )
-        },
-        containerColor = DarkBackground
-    ) { padding ->
-        if (state.services.isEmpty()) {
-            Box(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Default.BluetoothDisabled,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = Color.DarkGray
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        "NO ACTIVE DEVICE TARGET",
-                        fontWeight = FontWeight.Black,
-                        color = Color.White
-                    )
-                    Text(
-                        "Connect to a device to enable lab functions",
-                        fontSize = 12.sp,
-                        color = Color.Gray
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Button(
-                        onClick = { navController.navigate(BottomNavItem.Scan.route) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanAccent,
-                            contentColor = Color.Black
-                        )
-                    ) {
-                        Text("SCAN DEVICES", fontWeight = FontWeight.Bold)
-                    }
-                }
+                )
             }
-        } else {
-            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                // Lab Console (Interactions)
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.interactions.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+        ) { padding ->
+            if (state.services.isEmpty()) {
+                EmptyStatePanel(
+                    icon = Icons.Default.Science,
+                    title = "No Active Target",
+                    subtitle = "Connect to a BLE peripheral to unlock raw command injection, UART streaming, and saved command favorites.",
+                    actionLabel = "OPEN SCANNER",
+                    onAction = { navController.navigate(BottomNavItem.Scan.route) },
+                    modifier = Modifier.padding(padding).fillMaxSize()
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .padding(padding)
+                        .imePadding()
+                        .fillMaxSize()
+                ) {
+                    // Protocol Suggestion Hints
+                    if (state.suggestions.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (state.isUartMode) {
-                                    Card(
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = CyanAccent.copy(
-                                                alpha = 0.1f
-                                            )
-                                        ), modifier = Modifier.padding(bottom = 16.dp)
-                                    ) {
+                            state.suggestions.take(2).forEach { suggestion ->
+                                NeuCard(
+                                    accentGlow = CyanAccent,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            "UART PROTOCOL DETECTED",
-                                            modifier = Modifier.padding(
-                                                horizontal = 12.dp,
-                                                vertical = 4.dp
-                                            ),
-                                            color = CyanAccent,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
+                                            suggestion.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        IconButton(onClick = { viewModel.dismissSuggestion(suggestion.serviceUuid) }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Dismiss Hint", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
-                                Text(
-                                    "INJECTION TERMINAL READY\nWAITING FOR DATA",
-                                    color = Color.DarkGray,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    style = androidx.compose.ui.text.TextStyle(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                )
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            items(state.interactions) { interaction ->
-                                LabInteractionItem(interaction) {
-                                    viewModel.replayInteraction(interaction)
+                    }
+
+                    // Interaction Terminal Stream
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        if (state.interactions.isEmpty()) {
+                            EmptyStatePanel(
+                                icon = Icons.Default.Terminal,
+                                title = if (state.isUartMode) "UART Protocol Ready" else "Terminal Ready",
+                                subtitle = "Pick a service and characteristic below, enter HEX / ASCII / BYTES, and transmit."
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(state.interactions, key = { it.id }) { interaction ->
+                                    LabInteractionCard(interaction) {
+                                        viewModel.replayInteraction(interaction)
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // Command History (Phase 3)
-                if (state.commandHistory.isNotEmpty()) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            "RECENT COMMANDS",
-                            fontSize = 10.sp,
-                            color = Color.Gray,
-                            fontWeight = FontWeight.Bold
-                        )
+                    // Recent History Chips
+                    if (state.commandHistory.isNotEmpty()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             state.commandHistory.forEach { log ->
@@ -262,131 +220,105 @@ fun ProtocolLabScreen(
                                     onClick = { viewModel.updatePayload(log.payloadHex ?: "") },
                                     label = {
                                         Text(
-                                            log.payloadHex?.take(8) ?: "...",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp
+                                            log.payloadHex?.take(12) ?: "...",
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 11.sp
                                         )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(labelColor = CyanAccent)
+                                    }
                                 )
                             }
                         }
                     }
-                }
 
-                // Controls Panel
-                ControlPanel(
-                    state = state,
-                    onServiceSelect = { viewModel.selectService(it) },
-                    onCharSelect = { viewModel.selectCharacteristic(it) },
-                    onPayloadChange = { viewModel.updatePayload(it) },
-                    onPayloadTypeSelect = { viewModel.setPayloadType(it) },
-                    onWriteTypeSelect = { viewModel.setWriteType(it) },
-                    onSend = { viewModel.requestSend() },
-                    onFavorite = { showFavoriteDialog = true },
-                    onLoadFavorite = { viewModel.loadFavorite(it) }
-                )
+                    // Bottom Control Dock
+                    LabControlDock(
+                        state = state,
+                        onServiceSelect = { viewModel.selectService(it) },
+                        onCharSelect = { viewModel.selectCharacteristic(it) },
+                        onPayloadChange = { viewModel.updatePayload(it) },
+                        onPayloadTypeSelect = { viewModel.setPayloadType(it) },
+                        onWriteTypeSelect = { viewModel.setWriteType(it) },
+                        onSend = { viewModel.requestSend() },
+                        onSaveFavorite = { showFavoriteDialog = true },
+                        onLoadFavorite = { viewModel.loadFavorite(it) },
+                        onDeleteFavorite = { viewModel.deleteFavorite(it) }
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-fun LabInteractionItem(interaction: LabInteraction, onReplay: () -> Unit) {
-    Column {
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(end = 40.dp),
-            colors = CardDefaults.cardColors(containerColor = SurfaceVariant.copy(alpha = 0.3f)),
-            shape = RoundedCornerShape(
-                topStart = 4.dp,
-                topEnd = 16.dp,
-                bottomEnd = 16.dp,
-                bottomStart = 16.dp
-            ),
-            border = BorderStroke(1.dp, TxGreen.copy(alpha = 0.1f))
+private fun LabInteractionCard(interaction: LabInteraction, onReplay: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NeuCard(
+            accentGlow = TxGreen.copy(alpha = 0.4f),
+            modifier = Modifier.padding(end = 32.dp),
+            contentPadding = PaddingValues(12.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Upload,
-                        contentDescription = null,
-                        tint = TxGreen,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "WRITE COMMAND",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        color = TxGreen
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    IconButton(onClick = onReplay, modifier = Modifier.size(24.dp)) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Replay",
-                            tint = Color.Gray,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusPill("TX WRITE", TxGreen, icon = Icons.Default.Upload)
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    interaction.write.characteristicUuid?.take(8) ?: "--",
-                    fontSize = 11.sp,
-                    color = Color.Gray,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    interaction.write.characteristicUuid?.let {
+                        runCatching { GattUtils.shortUuid(UUID.fromString(it)) }.getOrDefault(it.take(8))
+                    } ?: "--",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onReplay) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Replay Command", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                }
+            }
+            Text(
+                interaction.write.payloadHex ?: "",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+            if (!interaction.write.payloadTextPreview.isNullOrEmpty()) {
                 Text(
-                    interaction.write.payloadHex ?: "",
-                    color = Color.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp
+                    "ASC: ${interaction.write.payloadTextPreview}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
                 )
             }
         }
 
-        interaction.responses.forEach { response ->
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(start = 40.dp),
-                colors = CardDefaults.cardColors(containerColor = RxBlue.copy(alpha = 0.05f)),
-                shape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 4.dp,
-                    bottomEnd = 16.dp,
-                    bottomStart = 16.dp
-                ),
-                border = BorderStroke(1.dp, RxBlue.copy(alpha = 0.1f))
+        if (interaction.isPending && interaction.responses.isEmpty()) {
+            Row(
+                modifier = Modifier.padding(start = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Download,
-                            contentDescription = null,
-                            tint = RxBlue,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            "GATT NOTIFICATION",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            color = RxBlue
-                        )
-                        if (interaction.isPending) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            LinearProgressIndicator(
-                                modifier = Modifier.width(20.dp).height(2.dp), color = RxBlue
-                            )
-                        }
-                    }
+                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = RxBlue)
+                Text("Awaiting notification reply...", style = MaterialTheme.typography.labelSmall, color = RxBlue)
+            }
+        }
+
+        interaction.responses.forEach { rx ->
+            NeuCard(
+                accentGlow = RxBlue.copy(alpha = 0.4f),
+                modifier = Modifier.padding(start = 32.dp),
+                contentPadding = PaddingValues(12.dp)
+            ) {
+                StatusPill(rx.eventType, RxBlue, icon = Icons.Default.Download)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    rx.payloadHex ?: "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = CyanAccent
+                )
+                if (!rx.payloadTextPreview.isNullOrEmpty()) {
                     Text(
-                        response.payloadHex ?: "",
-                        color = CyanAccent,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(top = 4.dp)
+                        "ASC: ${rx.payloadTextPreview}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextGray
                     )
                 }
             }
@@ -395,7 +327,7 @@ fun LabInteractionItem(interaction: LabInteraction, onReplay: () -> Unit) {
 }
 
 @Composable
-fun ControlPanel(
+private fun LabControlDock(
     state: ProtocolLabUiState,
     onServiceSelect: (String?) -> Unit,
     onCharSelect: (String?) -> Unit,
@@ -403,104 +335,140 @@ fun ControlPanel(
     onPayloadTypeSelect: (PayloadType) -> Unit,
     onWriteTypeSelect: (Int) -> Unit,
     onSend: () -> Unit,
-    onFavorite: () -> Unit,
-    onLoadFavorite: (FavoriteProtocolEntity) -> Unit
+    onSaveFavorite: () -> Unit,
+    onLoadFavorite: (FavoriteProtocolEntity) -> Unit,
+    onDeleteFavorite: (FavoriteProtocolEntity) -> Unit
 ) {
     Surface(
         color = DarkSurface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         tonalElevation = 8.dp
     ) {
-        Column(modifier = Modifier.padding(16.dp).navigationBarsPadding()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Favorites strip
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 state.favorites.forEach { fav ->
-                    AssistChip(
+                    InputChip(
+                        selected = false,
                         onClick = { onLoadFavorite(fav) },
-                        label = { Text(fav.name, fontSize = 10.sp) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(12.dp))
-                        },
-                        colors = AssistChipDefaults.assistChipColors(labelColor = CyanAccent, leadingIconContentColor = CyanAccent)
-                    )
-                }
-                if (state.selectedCharacteristic != null) {
-                    AssistChip(
-                        onClick = onFavorite,
-                        label = { Text("SAVE", fontSize = 10.sp) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(12.dp))
+                        label = { Text(fav.name, fontSize = 11.sp) },
+                        leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp), tint = CyanAccent) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { onDeleteFavorite(fav) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Delete Favorite", modifier = Modifier.size(14.dp), tint = TextMuted)
+                            }
                         }
                     )
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(modifier = Modifier.weight(1f)) {
-                    DynamicSelector(
-                        label = "Service",
-                        options = state.services,
-                        selected = state.selectedService,
-                        onSelect = onServiceSelect
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    DynamicSelector(
-                        label = "Characteristic",
-                        options = state.characteristics[state.selectedService] ?: emptyList(),
-                        selected = state.selectedCharacteristic,
-                        onSelect = onCharSelect
+                if (state.selectedCharacteristic != null && state.payloadInput.isNotBlank()) {
+                    AssistChip(
+                        onClick = onSaveFavorite,
+                        label = { Text("SAVE CMD", fontSize = 11.sp) },
+                        leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp)) }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Service / Characteristic Pickers with Friendly Names
+            val serviceOptions = state.services.map {
+                it.uuid.toString() to (it.name ?: GattUtils.shortUuid(it.uuid))
+            }
+            val charOptions = state.services
+                .firstOrNull { it.uuid.toString() == state.selectedService }
+                ?.characteristics?.map {
+                    val tag = if (it.canWrite()) " [W]" else " [R]"
+                    it.uuid.toString() to ((it.label ?: it.name ?: GattUtils.shortUuid(it.uuid)) + tag)
+                } ?: emptyList()
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LabeledDropdown(
+                    label = "Service",
+                    options = serviceOptions,
+                    selectedKey = state.selectedService,
+                    onSelect = onServiceSelect,
+                    modifier = Modifier.weight(1f)
+                )
+                LabeledDropdown(
+                    label = "Characteristic",
+                    options = charOptions,
+                    selectedKey = state.selectedCharacteristic,
+                    onSelect = onCharSelect,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             OutlinedTextField(
                 value = state.payloadInput,
                 onValueChange = onPayloadChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Enter payload...", color = Color.DarkGray) },
-                label = { Text("COMMAND PAYLOAD") },
-                isError = !state.isHexValid,
+                label = { Text("Payload (${state.payloadType.name})") },
+                placeholder = {
+                    Text(
+                        when (state.payloadType) {
+                            PayloadType.HEX -> "e.g. 00 01 AB FF"
+                            PayloadType.ASCII -> "e.g. AT+READ"
+                            PayloadType.BYTES -> "e.g. 1, 0, 255"
+                        },
+                        color = TextMuted
+                    )
+                },
+                isError = !state.isInputValid,
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 trailingIcon = {
-                    IconButton(onClick = onSend, enabled = state.selectedCharacteristic != null && state.isHexValid) {
-                        Icon(Icons.Default.Send, contentDescription = null, tint = if (state.isHexValid) CyanAccent else Color.Gray)
+                    IconButton(
+                        onClick = onSend,
+                        enabled = state.selectedCharacteristic != null && state.isInputValid && state.payloadInput.isNotBlank()
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send Payload",
+                            tint = if (state.selectedCharacteristic != null && state.isInputValid && state.payloadInput.isNotBlank())
+                                CyanAccent else TextMuted
+                        )
                     }
                 },
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = InsetWell,
+                    unfocusedContainerColor = InsetWell,
                     focusedBorderColor = CyanAccent,
-                    unfocusedTextColor = Color.White,
-                    focusedTextColor = Color.White
+                    unfocusedBorderColor = OutlineGray
                 )
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("MODE: ", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
-                PayloadType.entries.forEach { type ->
-                    TextButton(onClick = { onPayloadTypeSelect(type) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(
-                            type.name,
-                            fontSize = 11.sp,
-                            color = if (state.payloadType == type) CyanAccent else Color.Gray,
-                            fontWeight = if (state.payloadType == type) FontWeight.Black else FontWeight.Normal
-                        )
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PayloadType.entries.forEach { mode ->
+                    FilterChip(
+                        selected = state.payloadType == mode,
+                        onClick = { onPayloadTypeSelect(mode) },
+                        label = { Text(mode.name, fontSize = 11.sp) }
+                    )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                Text("RESPONSE: ", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
-                Switch(
-                    checked = state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                    onCheckedChange = {
-                        onWriteTypeSelect(if (it) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                FilterChip(
+                    selected = state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                    onClick = {
+                        val next = if (state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        onWriteTypeSelect(next)
                     },
-                    modifier = Modifier.scale(0.7f)
+                    label = {
+                        Text(
+                            if (state.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) "ACK" else "NO-ACK",
+                            fontSize = 10.sp
+                        )
+                    }
                 )
             }
         }
@@ -509,42 +477,55 @@ fun ControlPanel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DynamicSelector(
+private fun LabeledDropdown(
     label: String,
-    options: List<String>,
-    selected: String?,
-    onSelect: (String) -> Unit
+    options: List<Pair<String, String>>,
+    selectedKey: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selectedKey }?.second ?: "Select"
 
     ExposedDropdownMenuBox(
         expanded = expanded,
-        onExpandedChange = { expanded = !expanded }
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
     ) {
         OutlinedTextField(
-            value = selected?.take(8) ?: "SELECT",
+            value = selectedLabel,
             onValueChange = {},
             readOnly = true,
-            label = { Text(label, fontSize = 9.sp) },
+            singleLine = true,
+            label = { Text(label, fontSize = 10.sp) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor(),
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                unfocusedTextColor = Color.Gray,
-                focusedTextColor = Color.White,
+                focusedContainerColor = InsetWell,
+                unfocusedContainerColor = InsetWell,
                 focusedBorderColor = CyanAccent,
-                unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f)
+                unfocusedBorderColor = OutlineGray
             ),
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            textStyle = MaterialTheme.typography.bodySmall
         )
         ExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(DarkSurface)
+            modifier = Modifier.background(SurfaceElevated)
         ) {
-            options.forEach { option ->
+            options.forEach { (key, display) ->
                 DropdownMenuItem(
-                    text = { Text(option, fontSize = 12.sp, fontFamily = FontFamily.Monospace) },
-                    onClick = { onSelect(option); expanded = false }
+                    text = {
+                        Column {
+                            Text(display, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(key.take(18), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        }
+                    },
+                    onClick = {
+                        onSelect(key)
+                        expanded = false
+                    }
                 )
             }
         }
